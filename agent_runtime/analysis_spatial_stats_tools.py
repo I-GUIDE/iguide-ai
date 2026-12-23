@@ -15,7 +15,8 @@ same number:
   and local (LISA, Gi*) autocorrelation; ``spreg`` does the regression.
 * ``pygeoda`` (GeoDa's own libgeoda core) does regionalization — SKATER/REDCAP/AZP/max-p.
   GeoDa's desktop app has no scripting interface, so this binding is the scriptable path to
-  its algorithms, and they are the ones PySAL has no direct equivalent of.
+  its algorithms, and they are the ones PySAL has no direct equivalent of. It runs in a process
+  of its own (``analysis_regions_worker``).
 
 Conventions follow :mod:`agent_runtime.analysis_aggregate_tools` exactly and its helpers are
 reused verbatim rather than reimplemented: read anything readable via ``file_id``, do the work,
@@ -23,6 +24,11 @@ write an EPSG:4326 GeoJSON artifact plus a CSV, and return a ``map_layer`` descr
 :func:`agent_runtime.map_layers.build_map_layer` forwards as the ``map_layer`` SSE event. Heavy
 imports stay inside the tool bodies so importing this module can never fail the agent boot, and
 no tool raises: failures come back as ``{"ok": false, "error": ..., "hint": ...}``.
+
+**Memory.** One process answers everybody, and most of these methods hold a number for every pair
+of areas, for every pair of neighbours or for every reshuffled value. The limits are below the
+imports, with what was measured; above one, another way gives the same answer or the refusal names
+what to change (stage 383).
 
 Two things here are easy to get wrong and are handled once, centrally, because getting them
 wrong produces confident nonsense rather than an error:
@@ -39,13 +45,19 @@ them read as "not significant".
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from agent_runtime import fork_safe
 from agent_runtime.analysis_aggregate_tools import (  # reuse, do not reinvent
     _asset,
     _attribute_columns,
@@ -90,6 +102,29 @@ _SIB = ("For an uploaded shapefile, pass the .shp's file_id (or any single compo
 # anything. Below this, report the number but say plainly that it is not inferable.
 _MIN_OBS = 8
 
+# What one call may hold: about 1 GB, whatever it was asked for.
+# A pair of neighbours takes 170 to 300 bytes of a weights matrix.
+_NEIGHBOUR_PAIRS = 3_000_000
+# spreg's ML_Lag and ML_Error hold several matrices of areas x areas: 1.8 GB for 6,000 areas.
+_DENSE_ML_AREAS = 1_000
+# SKATER, REDCAP and SCHC hold 12 bytes for every pair of areas: 4.7 GB for 20,000. The tracts of any state fit.
+_PAIRWISE = ("skater", "redcap", "schc")
+_PAIRWISE_AREAS = 10_000
+# Every reshuffling reads every pair of neighbours once, and is drawn for the area that has the most of them.
+_RESHUFFLED_PAIRS = 5_000_000_000
+_RESHUFFLED_NEIGHBOURS = 50_000_000
+# A tool has five minutes. Reading the layer and writing the map need some of them.
+_REGIONS_S = 240
+_REGIONS_WORKER = Path(__file__).with_name("analysis_regions_worker.py")
+
+
+class TooLarge(ValueError):
+    """A request that would hold more than one call may, with the way on."""
+
+    def __init__(self, message: str, hint: str) -> None:
+        super().__init__(message)
+        self.hint = hint
+
 
 def _fmt(value: Any, digits: int = 4) -> Any:
     """Round for display without turning a real zero into None (``_num`` rounds to 6)."""
@@ -133,6 +168,35 @@ def _interpret_global(stat: str, value: float, expected: float, p: Optional[floa
     return (f"significant NEGATIVE spatial autocorrelation ({stat} = {_fmt(value)} vs "
             f"{_fmt(expected)} expected): neighbours tend to be DISSIMILAR — a checkerboard-"
             "like pattern, which is unusual and worth double-checking against the map")
+
+
+def _pairs_within(coords: Any, reach_m: float) -> Tuple[int, float]:
+    """How many neighbours all points together have within *reach_m*, and about the largest distance up to that
+    at which a weights matrix can hold them, 0 below a metre. Counting them holds none."""
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(coords)
+    reach_m = min(reach_m, 1.001 * math.hypot(*(tree.maxes - tree.mins)))       # farther than that there is nobody
+
+    def count(reach: float) -> int:
+        return int(tree.count_neighbors(tree, reach)) - len(coords)
+
+    pairs, low, high = count(reach_m), 1.0, reach_m
+    if pairs <= _NEIGHBOUR_PAIRS:
+        return pairs, reach_m
+    if count(low) > _NEIGHBOUR_PAIRS:
+        return pairs, 0.0
+    while high > 1.05 * low:        # nine counts at most, each a second or two for 100,000 points
+        middle = math.sqrt(low * high)
+        low, high = (middle, high) if count(middle) <= _NEIGHBOUR_PAIRS else (low, middle)
+    return pairs, low
+
+
+def _hold_neighbours(areas: int, k: int) -> None:
+    if areas * k > _NEIGHBOUR_PAIRS:
+        raise TooLarge(f"k={k} makes {areas * k:,} pairs of neighbours for these {areas:,} areas, and a weights "
+                       f"matrix may hold {_NEIGHBOUR_PAIRS:,}",
+                       f"use k={_NEIGHBOUR_PAIRS // areas} or less; 4 to 10 neighbours are usual")
 
 
 @contextmanager
@@ -180,14 +244,15 @@ def _weights_for(gdf: Any, kind: str, k: int, threshold_km: Optional[float],
             if kk != int(k):
                 notes.append(f"k was clipped from {k} to {kk} (a layer of {len(frame)} features "
                              "cannot have more neighbours than that)")
+            _hold_neighbours(len(frame), kk)
             w = weights.KNN.from_dataframe(frame, k=kk, use_index=True)
         elif kind == "distance_band":
+            coords = [(geom.x, geom.y) for geom in frame.geometry]
             if threshold_km is None:
                 # min_threshold_distance guarantees every unit has >= 1 neighbour, which is the
                 # only defensible automatic choice — a band that leaves islands is worse than
                 # one that is slightly too generous.
-                thresh = float(weights.min_threshold_distance(
-                    [(geom.x, geom.y) for geom in frame.geometry]))
+                thresh = float(weights.min_threshold_distance(coords))
                 # min_threshold_distance returns EXACTLY the critical neighbour distance, and
                 # DistanceBand recomputes that distance on its own code path. Whether the two
                 # agree to the last bit is a property of the platform: on the 8x8 test lattice
@@ -205,10 +270,23 @@ def _weights_for(gdf: Any, kind: str, k: int, threshold_km: Optional[float],
                 thresh = float(threshold_km) * 1000.0
                 if not (thresh > 0) or not math.isfinite(thresh):
                     raise ValueError(f"threshold_km must be a positive number, got {threshold_km!r}")
+            pairs, fits = _pairs_within(coords, thresh)
+            if pairs > _NEIGHBOUR_PAIRS:
+                asked = (f"the smallest distance that leaves no area without a neighbour is {thresh / 1000.0:.3g} km, and "
+                         "it" if threshold_km is None else f"threshold_km={threshold_km:g}")
+                shorter = math.floor(fits / 10) / 100
+                raise TooLarge(
+                    f"{asked} makes {pairs:,} pairs of neighbours for these {len(frame):,} areas, about "
+                    f"{pairs // len(frame):,} for each, and a weights matrix may hold {_NEIGHBOUR_PAIRS:,}",
+                    (f"use threshold_km={shorter:g} or less"
+                     + (" (areas farther than that from every other one are then left without a neighbour), or "
+                        if threshold_km is None else ", or ") if shorter else "use ")
+                    + "weights='knn', which gives every area the same number of neighbours (k=8, for example)")
             w = weights.DistanceBand.from_dataframe(frame, threshold=thresh, use_index=True,
                                                     silence_warnings=True)
         else:
             kk = max(2, min(int(k), max(2, len(frame) - 1)))
+            _hold_neighbours(len(frame), kk)
             w = weights.Kernel.from_dataframe(frame, fixed=False, k=kk, use_index=True)
 
     tr = str(transform or "r").strip().lower()
@@ -261,6 +339,90 @@ def _island_note(w: Any, notes: List[str]) -> None:
 # The most areas a refusal lists by id. One mainland plus a few islands or exclaves is the usual
 # split, and listing those few is what lets the next call select the mainland.
 _LISTED_AREAS = 50
+
+
+def _permutations(asked: Any, w: Any, notes: List[str]) -> int:
+    """How many random reshufflings to compare with: what was asked for, within the time and the memory of a call."""
+    perms = max(99, min(int(asked or 999), 99999))
+    most = min(_RESHUFFLED_PAIRS // max(1, w.nonzero), _RESHUFFLED_NEIGHBOURS // max(1, w.max_neighbors))
+    if perms <= max(99, most):
+        return perms
+    perms = max(99, most)
+    notes.append(f"{perms:,} permutations instead of {int(asked or 999):,}: more would take too long on a layer with "
+                 f"{w.nonzero:,} pairs of neighbours. The smallest p-value they can give is {1 / (perms + 1):.2g}")
+    return perms
+
+
+def _sparse_ml(kind: str, y: Any, x: Any, w: Any, names: List[str]) -> Any:
+    """spreg's ML_Lag or ML_Error for a layer whose matrices of areas x areas would not fit (stage 383).
+
+    It is the same likelihood over the same range, with the determinant of I - rho W from a sparse factorisation. The
+    variance of rho (or lambda) is 1 / the curvature of the likelihood at its maximum, where spreg takes the trace of
+    an inverted matrix. The result has the attributes of spreg's that ``spatial_regression`` reads.
+    """
+    import numpy as np
+    from scipy import optimize, sparse, stats
+    from scipy.sparse.linalg import splu
+
+    n, y, x = len(y), np.ravel(y), np.column_stack([np.ones(len(y)), x])
+    near, one = w.sparse.tocsc(), sparse.identity(len(y), format="csc")
+    wy, wx = near @ y, near @ x if kind == "error" else np.zeros_like(x)
+
+    def at(r: float) -> Tuple[Any, Any, Any]:
+        """The coefficients for this rho or lambda, what they leave unexplained, and the X they were fitted to."""
+        ys, xs = y - r * wy, x - r * wx
+        b = np.linalg.lstsq(xs, ys, rcond=None)[0]
+        return b, ys - xs @ b, xs
+
+    def minus_log_likelihood(r: float) -> float:
+        # Every row of I - r W is dominated by its diagonal, so the ordering for few entries needs no pivoting.
+        lu = splu((one - r * near).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0,
+                  options={"SymmetricMode": True})
+        e = at(r)[1]
+        return float(n / 2 * (np.log(2 * np.pi * (e @ e) / n) + 1) - np.log(np.abs(lu.U.diagonal())).sum())
+
+    r = float(optimize.minimize_scalar(minus_log_likelihood, bounds=(-1.0, 1.0), method="bounded",
+                                       options={"xatol": 1e-7}).x)
+    least, step = minus_log_likelihood(r), min(1e-3, (1.0 - abs(r)) / 2)
+    curve = (minus_log_likelihood(r - step) - 2 * least + minus_log_likelihood(r + step)) / step ** 2
+    var_r = 1.0 / curve if curve > 0 else float("nan")
+    b, e, xs = at(r)
+    cov = (e @ e) / n * np.linalg.inv(xs.T @ xs)
+    if kind == "lag":       # b depends on rho: b(rho) = b(0) - rho * (the coefficients of X for W y)
+        slope = np.linalg.lstsq(x, wy, rcond=None)[0]
+        cov = cov + var_r * np.outer(slope, slope)
+    betas, errors = np.append(b, r), np.sqrt(np.append(np.diag(cov), var_r))
+    z = betas / errors
+    u = e if kind == "lag" else y - x @ b
+    k = x.shape[1] + (kind == "lag")        # as spreg counts them
+    return SimpleNamespace(
+        name_x=["CONSTANT", *names], betas=betas, std_err=errors, z_stat=list(zip(z, 2 * stats.norm.sf(np.abs(z)))),
+        u=u, predy=y - u, pr2=float(np.corrcoef(y, y - u)[0, 1] ** 2), logll=-least, aic=2 * k + 2 * least,
+        schwarz=k * math.log(n) + 2 * least, **{"rho" if kind == "lag" else "lam": r})
+
+
+def _regions(job: Dict[str, Any]) -> Dict[str, Any]:
+    """The regions of *job*, made by ``analysis_regions_worker`` in a process that ends with the user's Stop."""
+    folder = Path(tempfile.mkdtemp(prefix="regions_"))
+    meth, areas = job["method"], len(job["neighbours"])
+    other = ("" if meth == "ward" else "method='ward' groups touching areas by all the columns within seconds, or "
+             ) + "select a part of the layer first"
+    try:
+        (folder / "job.json").write_text(json.dumps(job), encoding="utf-8")
+        code, _out, err = fork_safe.run_watched(
+            [sys.executable, "-I", str(_REGIONS_WORKER), str(folder)], _REGIONS_S,
+            env={name: os.environ[name] for name in ("PATH", "LANG", "TMPDIR", "SYSTEMROOT") if name in os.environ})
+        if code:
+            raise TooLarge(f"{meth} broke off on these {areas:,} areas (exit {code}): "
+                           f"{err.strip().splitlines()[-1][:300] if err.strip() else 'it gave no reason'}", other)
+        done = json.loads((folder / "regions.json").read_text(encoding="utf-8"))
+    except subprocess.TimeoutExpired:
+        raise TooLarge(f"{meth} had not finished with these {areas:,} areas after {_REGIONS_S // 60} minutes", other)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if "missing" in done:
+        raise ImportError(done["missing"])
+    return done
 
 
 def _connected_parts(neighbours: List[Any]) -> List[List[int]]:
@@ -617,7 +779,6 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
             frame, err = _load(file_id, siblings, [column], notes)
             if err:
                 return err
-            perms = max(99, min(int(permutations or 999), 99999))
             y = frame[column].to_numpy(dtype="float64")
 
             import warnings
@@ -625,6 +786,7 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
             with _weights_for(frame, weights, k, threshold_km, "r", notes) as w:
                 diag = _weights_diagnostics(w)
                 _island_note(w, notes)
+                perms = _permutations(permutations, w, notes)
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
                     moran = esda.Moran(y, w, permutations=perms)
@@ -709,7 +871,6 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
             alpha = float(significance or 0.05)
             if not (0 < alpha < 1):
                 return _bad(f"significance must be between 0 and 1, got {significance!r}")
-            perms = max(99, min(int(permutations or 999), 99999))
             y = frame[column].to_numpy(dtype="float64")
 
             import warnings
@@ -718,14 +879,19 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                 diag = _weights_diagnostics(w)
                 _island_note(w, notes)
                 island_idx = set(int(i) for i in w.islands)
-                with warnings.catch_warnings():
+                perms = _permutations(permutations, w, notes)
+                with warnings.catch_warnings(), np.errstate(divide="ignore", invalid="ignore"):
                     warnings.simplefilter("ignore")
-                    lisa = esda.Moran_Local(y, w, permutations=perms, seed=42)
+                    # The simulated values are not kept: areas x permutations of them, twice. They are needed for
+                    # the z-score alone, and it is computed from their exact mean and variance instead. esda's `Is`
+                    # has a factor of (n - 1) / n that its two moments do not have.
+                    lisa = esda.Moran_Local(y, w, permutations=perms, seed=42, keep_simulations=False)
+                    lisa_z = (lisa.Is * len(y) / (len(y) - 1) - lisa.EIc) / np.sqrt(lisa.VIc)
 
             # libpysal quadrant codes: 1=HH, 2=LH, 3=LL, 4=HL. Getting this mapping wrong swaps
             # the outliers for the clusters, which is why it is written out literally.
             quad = {1: "High-High", 2: "Low-High", 3: "Low-Low", 4: "High-Low"}
-            p_sim = np.asarray(lisa.p_sim, dtype="float64")
+            p_sim = np.round(np.asarray(lisa.p_sim, dtype="float64"), 7)       # esda gives 32-bit numbers
             classes: List[str] = []
             for i in range(len(frame)):
                 if i in island_idx:
@@ -738,7 +904,7 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
             out = frame.copy()
             out["lisa_class"] = classes
             out["lisa_i"] = [_num(v) for v in np.asarray(lisa.Is, dtype="float64")]
-            out["lisa_z"] = [_num(v) for v in np.asarray(lisa.z_sim, dtype="float64")]
+            out["lisa_z"] = [_num(v) for v in np.asarray(lisa_z, dtype="float64")]
             out["lisa_p"] = [_num(v) for v in p_sim]
             out["lisa_quadrant"] = [int(q) for q in np.asarray(lisa.q)]
 
@@ -821,7 +987,6 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
             frame, err = _load(file_id, siblings, [column], notes)
             if err:
                 return err
-            perms = max(99, min(int(permutations or 999), 99999))
             y = frame[column].to_numpy(dtype="float64")
             # Gi* as Getis and Ord define it weights every neighbour 1, the focal area included
             # (star). Row-standardising instead divides each area's sum by its own neighbour
@@ -841,6 +1006,7 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                 diag = _weights_diagnostics(w)
                 _island_note(w, notes)
                 island_idx = set(int(i) for i in w.islands)
+                perms = _permutations(permutations, w, notes)
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
                     # n_jobs=1, explicitly: G_Local is the one esda call here that defaults to -1,
@@ -851,10 +1017,10 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                     # The transform goes to G_Local too: it re-applies its own, which is "R"
                     # unless told otherwise, whatever the W arrived with.
                     g = esda.G_Local(y, w, transform=tr.upper(), permutations=perms,
-                                     star=bool(star), seed=42, n_jobs=1)
+                                     star=bool(star), seed=42, n_jobs=1, keep_simulations=False)
 
             z = np.asarray(g.Zs, dtype="float64")
-            p = np.asarray(g.p_sim, dtype="float64")
+            p = np.round(np.asarray(g.p_sim, dtype="float64"), 7)      # 0.01 is not below 0.01
             classes: List[str] = []
             for i in range(len(frame)):
                 if i in island_idx:
@@ -949,13 +1115,13 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
             frame, err = _load(file_id, siblings, [column], notes)
             if err:
                 return err
-            perms = max(99, min(int(permutations or 999), 99999))
             y = frame[column].to_numpy(dtype="float64")
 
             import warnings
 
             with _weights_for(frame, weights, k, threshold_km, "r", notes) as w:
                 _island_note(w, notes)
+                perms = _permutations(permutations, w, notes)
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
                     moran = esda.Moran(y, w, permutations=perms)
@@ -1112,7 +1278,13 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                         chosen, why = want, f"model={want} was requested explicitly"
 
                     fitted: Any = ols
-                    if chosen == "lag":
+                    if chosen != "ols" and len(frame) > _DENSE_ML_AREAS:
+                        fitted = _sparse_ml(chosen, Y, X, w, xs)
+                        notes.append(
+                            f"spreg's own fit needs matrices of {len(frame):,} x {len(frame):,} numbers, so the same "
+                            "likelihood was maximised with sparse matrices. The standard error of the spatial "
+                            "coefficient is from the curvature of the likelihood at its maximum")
+                    elif chosen == "lag":
                         fitted = spreg.ML_Lag(Y, X, w=w, name_y=y_column, name_x=list(xs),
                                               name_w=weights)
                     elif chosen == "error":
@@ -1120,19 +1292,15 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                                                 name_w=weights)
 
             def _coefficients(mod: Any) -> List[Dict[str, Any]]:
-                """The coefficient table, aligned to spreg's own variable names.
-
-                ML_Lag/ML_Error append the spatial parameter to `betas` but NOT to `name_x`, so
-                zipping the two naively drops it. Read the length actually present instead.
-                """
+                """The coefficient table. The spatial parameter is the last of `betas`, under a name that says what
+                it is: spreg 1.9 calls it 'W_<y>' or 'lambda', and an older one gives it no name."""
                 betas = np.asarray(mod.betas, dtype="float64").flatten()
                 stats = list(getattr(mod, "z_stat", None) or getattr(mod, "t_stat", None) or [])
                 errs = np.asarray(getattr(mod, "std_err", []), dtype="float64").flatten()
                 names = list(getattr(mod, "name_x", []) or [])
-                if chosen == "lag":
-                    names = names + ["W_" + y_column + " (rho, spatial lag)"]
-                elif chosen == "error":
-                    names = names + ["lambda (spatial error)"]
+                if chosen != "ols":
+                    names = names[:len(betas) - 1] + [
+                        f"W_{y_column} (rho, spatial lag)" if chosen == "lag" else "lambda (spatial error)"]
                 rows: List[Dict[str, Any]] = []
                 for i, beta in enumerate(betas):
                     stat = stats[i] if i < len(stats) else (None, None)
@@ -1205,8 +1373,8 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
             csv_rec = _write_csv(pd.DataFrame(coefs), base, _source_stem(file_id), "coefficients")
 
             model_label = {"ols": "OLS (no spatial term)",
-                           "lag": "spatial lag (ML_Lag)",
-                           "error": "spatial error (ML_Error)"}[chosen]
+                           "lag": "spatial lag (maximum likelihood)",
+                           "error": "spatial error (maximum likelihood)"}[chosen]
             return _dumps({
                 "ok": True, "file_id": rec["file_id"], "filename": rec.get("filename"),
                 "download_url": rec.get("download_url"),
@@ -1233,43 +1401,44 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
 
     # --- 7. regionalization (GeoDa / libgeoda) ----------------------------------------
 
-    # GeoDa's own regionalization algorithms. Each takes a target region count except max-p,
-    # which DERIVES the count from a minimum-size constraint instead.
-    _METHODS = ("skater", "redcap", "azp", "schc", "maxp")
+    # GeoDa's own regionalization algorithms, and Ward's clustering from scikit-learn for layers that
+    # they are too large for. Each takes a target region count except max-p, which DERIVES the count
+    # from a minimum-size constraint instead.
+    _METHODS = ("auto", "skater", "redcap", "azp", "schc", "maxp", "ward")
     # Regions are nominal, so a sequential ramp would imply that region 7 is "more" than region
     # 2. They are drawn with the map client's qualitative palette (map-ui-prototype palette.ts):
     # the layer sends region names only, no colours.
 
     def regionalize(file_id: str, columns: List[str], n_regions: int = 5,
-                    method: str = "skater", bound_column: Optional[str] = None,
+                    method: str = "auto", bound_column: Optional[str] = None,
                     min_bound: Optional[float] = None, weights: str = "queen",
                     name: Optional[str] = None, label_column: Optional[str] = None,
                     siblings: Optional[List[str]] = None) -> str:
         """REGIONALIZATION — group areas into CONTIGUOUS regions that are similar on several
-        variables (GeoDa's SKATER / REDCAP / AZP / max-p).
+        variables (GeoDa's SKATER / REDCAP / AZP / SCHC / max-p, or Ward's clustering).
 
         Ordinary clustering (k-means, DBSCAN) ignores geography and returns scattered groups.
         These algorithms require every region to be a connected block on the map, which is what
         makes the output usable as districts, market areas, service zones or strata. `columns` is
-        the list of variables to be similar on; `n_regions` is how many you want. `method="maxp"`
+        the list of variables to be similar on; `n_regions` is how many you want. `method="auto"`
+        is SKATER, or Ward's clustering on a layer of more than 10,000 areas. `method="maxp"`
         instead finds as many regions as possible subject to each holding at least `min_bound` of
         `bound_column` (e.g. 50,000 people per region) — there `n_regions` is ignored. Returns the
         regions as a categorical map layer plus a per-region summary CSV. A layer whose
-        contiguity graph falls into separate parts is refused before pygeoda sees it, with the
+        contiguity graph falls into separate parts is refused before any algorithm runs, with the
         parts listed by `label_column` when that names each area uniquely.
         """
         notes: List[str] = []
         try:
             import numpy as np
             import pandas as pd
-            import pygeoda
 
             cols = [str(c) for c in (columns or []) if str(c).strip()]
             if not cols:
                 return _bad("columns is empty — name the variable(s) the regions should be "
                             "similar on",
                             hint="columns is a list, e.g. ['median_income', 'pct_college']")
-            meth = str(method or "skater").strip().lower()
+            meth = str(method or "auto").strip().lower()
             if meth not in _METHODS:
                 return _bad(f"unsupported method {meth!r}", hint=f"use one of {list(_METHODS)}")
             if meth == "maxp":
@@ -1279,10 +1448,7 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                                      "derives the region COUNT from that constraint, so pick "
                                      "another method if you want a specific n_regions")
                 # Dedupe, order-preserving: the bound column is USUALLY also a clustering
-                # variable ("regions similar in population, each with >=1,000,000 people"), and
-                # a duplicated name makes frame[needed] a DataFrame-per-name, so pygeoda's
-                # GetRealCol does DataFrame.to_list() and dies with an AttributeError that says
-                # nothing about the real cause.
+                # variable ("regions similar in population, each with >=1,000,000 people").
                 needed = list(dict.fromkeys(cols + [str(bound_column)]))
             else:
                 needed = list(dict.fromkeys(cols))
@@ -1307,17 +1473,23 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                     return _bad(f"n_regions ({target}) must be fewer than the {len(frame)} areas "
                                 "being grouped",
                                 hint=f"try n_regions between 2 and {max(2, len(frame) // 2)}")
+            if meth == "auto":
+                meth = "skater" if len(frame) <= _PAIRWISE_AREAS else "ward"
+                if meth == "ward":
+                    notes.append(f"Ward's clustering ran: SKATER compares every pair of areas, and {len(frame):,} are "
+                                 "too many for that")
+            elif meth in _PAIRWISE and len(frame) > _PAIRWISE_AREAS:
+                return _bad(f"{meth} compares every pair of areas. For these {len(frame):,} that takes about "
+                            f"{12 * len(frame) ** 2 / 1e9:.1f} GB of memory, so it runs on at most {_PAIRWISE_AREAS:,}",
+                            hint="method='ward' also makes contiguous regions that are similar on all the columns, "
+                                 "on a layer of any size; or select a part of the layer first")
 
-            # pygeoda reads the geometry from a GeoDataFrame directly, but only the columns it is
-            # handed: pass a minimal frame so an odd dtype elsewhere in the layer cannot break it.
-            geom = _geom_name(frame)
-            slim = frame[needed + [geom]].copy()
-            if geom != "geometry":
-                slim = slim.rename(columns={geom: "geometry"}).set_geometry("geometry")
+            def touching(which: str) -> List[List[int]]:
+                with _weights_for(frame, which, 6, None, "b", notes) as w:
+                    return [sorted(int(j) for j in w.neighbors[i]) for i in range(len(frame))]
 
-            gd = pygeoda.open(slim)
-            rule = weights if weights in {"queen", "rook"} else "queen"
-            w = getattr(pygeoda, f"{rule}_weights")(gd)
+            rule = weights if weights in _CONTIGUITY else "queen"
+            near = touching(rule)
             if weights not in {"queen", "rook"}:
                 notes.append(f"weights={weights!r} is not a contiguity rule; regionalization "
                              "requires contiguity, so queen was used instead")
@@ -1325,17 +1497,12 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
             # Count the parts BEFORE any algorithm runs. pygeoda does not refuse a contiguity
             # graph that falls into more than one connected part. Measured on 0.1.3, on macOS
             # and on Linux with the deployed versions alike: skater, redcap and schc SEGFAULT,
-            # which kills the agent's worker and every turn on it, and azp and max-p can spin
-            # on one core and never return. That held for every n_regions tried, including
-            # n_regions at or above the number of parts, so no region count is safe. An island
-            # is a part of one, so this also covers has_isolates(), which only added a note.
-            parts = _connected_parts([w.get_neighbors(i) for i in range(len(frame))])
+            # and azp and max-p can spin on one core and never return. That held for every
+            # n_regions tried, including n_regions at or above the number of parts, so no region
+            # count is safe. An island is a part of one.
+            parts = _connected_parts(near)
             if len(parts) > 1:
-                queen_parts = None
-                if rule == "rook":
-                    queen = pygeoda.queen_weights(gd)
-                    queen_parts = len(_connected_parts(
-                        [queen.get_neighbors(i) for i in range(len(frame))]))
+                queen_parts = len(_connected_parts(touching("queen"))) if rule == "rook" else None
                 return _disconnected(frame, parts, rule, queen_parts, label_column, needed, notes)
             # max-p spins the same way on a CONNECTED layer when no region can reach the bound,
             # and on one block that is exactly when the whole layer holds less than min_bound.
@@ -1349,21 +1516,14 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                                      "method and give n_regions instead",
                                 bound_total=_fmt(total), notes=notes or None)
 
-            data = [gd.GetRealCol(c) for c in cols]
-            if meth == "skater":
-                result = pygeoda.skater(target, w, data)
-            elif meth == "redcap":
-                # GeoDa's default linkage for REDCAP, and the one its docs recommend first.
-                result = pygeoda.redcap(target, w, data, "fullorder-completelinkage")
-            elif meth == "azp":
-                result = pygeoda.azp_greedy(target, w, data)
-            elif meth == "schc":
-                result = pygeoda.schc(target, w, data, "complete")
-            else:
-                result = pygeoda.maxp_greedy(w, data, gd.GetRealCol(str(bound_column)),
-                                             float(min_bound))
+            def numbers(column: str) -> List[float]:
+                return frame[column].astype(float).tolist()
 
-            clusters = list(result["Clusters"] if isinstance(result, dict) else result)
+            made = _regions({"method": meth, "regions": target, "neighbours": near,
+                             "columns": [numbers(c) for c in cols],
+                             "bound": numbers(str(bound_column)) if meth == "maxp" else None,
+                             "min_bound": float(min_bound) if meth == "maxp" else None})
+            clusters = made["clusters"]
             if not clusters or len(clusters) != len(frame):
                 return _bad(f"{meth} returned {len(clusters)} labels for {len(frame)} areas",
                             hint="the contiguity graph was checked as connected, so this is "
@@ -1413,18 +1573,13 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                                  "region_summary")
 
             region_names = [f"Region {r}" for r in found]
-            ratio = None
-            if isinstance(result, dict):
-                for key in result:
-                    if "ratio" in str(key).lower():
-                        ratio = _fmt(result[key], 4)
-                        break
-
+            ratio = _fmt(made["ratio"], 4)
             sizes = [int(r["areas"]) for r in summary_rows]
             return _dumps({
                 "ok": True, "file_id": rec["file_id"], "filename": rec.get("filename"),
                 "download_url": rec.get("download_url"),
-                "method": meth, "engine": "pygeoda (GeoDa/libgeoda)",
+                "method": meth, "engine": ("scikit-learn (Ward's clustering of touching areas)" if meth == "ward"
+                                           else "pygeoda (GeoDa/libgeoda)"),
                 "columns": cols, "regions_found": len(found),
                 "requested_regions": None if meth == "maxp" else target,
                 "features_analyzed": int(len(frame)),
@@ -1447,8 +1602,8 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                 "notes": notes or None,
             })
         except ImportError as exc:
-            return _fail(exc, "pygeoda is not installed in this deployment; the PySAL-backed "
-                              "tools (LISA, Gi*, regression) are unaffected")
+            return _fail(exc, "the package that the error names is not installed in this deployment; the "
+                              "PySAL-backed tools (LISA, Gi*, regression) are unaffected")
         except Exception as exc:
             return _fail(exc, _SIB)
 
@@ -1507,7 +1662,8 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
         StructuredTool.from_function(func=accept_null_defaults(regionalize), name="regionalize", metadata=meta,
             description=(
                 "REGIONALIZATION — group areas into CONTIGUOUS regions similar on several "
-                "variables, using GeoDa's own algorithms (SKATER, REDCAP, AZP, SCHC, max-p). "
+                "variables, using GeoDa's own algorithms (SKATER, REDCAP, AZP, SCHC, max-p) or Ward's "
+                "clustering for layers of any size (method='ward'). "
                 "Answers 'group these tracts into 8 regions', 'build market areas / districts / "
                 "sampling strata', 'cluster these counties but keep them connected'. Unlike "
                 "k-means or cluster_points, every region is guaranteed to be a connected block "

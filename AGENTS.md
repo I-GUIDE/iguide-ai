@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **7896 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **7942 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -759,6 +759,13 @@ around the polygons when it is given a layer of them. Compute per pixel through 
 through `drapable_geotiff`: a picture has at most 4,096 pixels on a side, and the result's `picture`
 says so where the raster has more. Both give a raster with its northern row first, whichever comes
 first in the file (stage 376).
+
+**A tool must not hold a number for every pair of features** (stage 383), for the same reason. The
+limits are at the top of `analysis_spatial_stats_tools.py`. Count the pairs first, which holds none
+of them (`_pairs_within`), and raise `TooLarge` with the way on: its hint reaches the model through
+`_fail`. A library call that can hold much or run for minutes goes into a process of its own through
+`fork_safe.run_watched`, which ends it with the turn, as `regionalize` does. A thread cannot be
+ended.
 
 A raster reaches the map as an actual layer, not only as a static picture: `add_raster_layer`
 reads its bounds from the file itself rather than from a caller-restated box, specifically

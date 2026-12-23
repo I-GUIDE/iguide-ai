@@ -42,7 +42,6 @@ import logging
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -55,6 +54,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from agent_runtime import admin_containers
+from agent_runtime.fork_safe import run_watched
 
 logger = logging.getLogger(__name__)
 
@@ -1332,31 +1332,6 @@ HARNESS_CHECKS: Tuple[Tuple[str, str, List[str]], ...] = (
 )
 
 IMAGE_ENV = admin_containers.IMAGES["grade"]
-
-
-def run_watched(argv: Sequence[str], timeout: float, **kwargs: Any) -> Tuple[int, str, str]:
-    """``(returncode, stdout, stderr)`` of one child, ended as soon as the run it belongs to is
-    stopped (stage 346). One child of a grade works for up to twenty minutes, and a Stop read only
-    between children waited for it. Raises ``TurnCancelled`` then, and ``TimeoutExpired`` past
-    ``timeout``, with the child dead."""
-    from agent_runtime import fork_safe, turn_control
-
-    child = fork_safe.popen(list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs)
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            out, err = child.communicate(timeout=turn_control.POLL_S)
-            return child.returncode, out or "", err or ""
-        except subprocess.TimeoutExpired:
-            if not turn_control.cancel_requested() and time.monotonic() < deadline:
-                continue
-        # Waited for, not read to its end: a grandchild may still hold the pipes open.
-        child.kill()
-        child.wait()
-        child.stdout.close()
-        child.stderr.close()
-        turn_control.raise_if_cancelled()
-        raise subprocess.TimeoutExpired(list(argv), timeout)
 
 
 def local_runner(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:

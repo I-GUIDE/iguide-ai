@@ -13,11 +13,13 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from agent_runtime import fork_safe
+from agent_runtime import fork_safe, turn_control
 
 ROOT = Path(__file__).resolve().parents[2]
 REPRO = ROOT / "scripts" / "repro_macos_fork_crash.py"
@@ -150,6 +152,24 @@ _DIRECT_LAUNCH = re.compile(
 
 #: Run as a program where QGIS is, in a process of its own that has reprojected nothing (stage 370).
 _QGIS_WORKER = "qgis_pyqgis_worker"
+
+
+@pytest.mark.parametrize("why", ["stopped", "given up on", "too long"])
+def test_a_watched_child_ends_with_what_it_works_for(why):
+    """The turn, the tool call, or the time. A child that nobody waits for would compute on (stages 346 and 383)."""
+    gone_on, turn = threading.Event(), turn_control.begin(None)
+    token = turn_control.GONE_ON.set((gone_on,))
+    began = time.monotonic()
+    if why != "too long":
+        threading.Timer(0.3, (turn.event if why == "stopped" else gone_on).set).start()
+    try:
+        with turn_control.bound(turn), pytest.raises(
+                turn_control.TurnCancelled if why == "stopped" else subprocess.TimeoutExpired):
+            fork_safe.run_watched([sys.executable, "-c", "import time; time.sleep(30)"], 1 if why == "too long" else 60)
+    finally:
+        turn_control.GONE_ON.reset(token)
+        turn_control.end(turn)
+    assert time.monotonic() - began < 10
 
 
 def test_the_agent_process_starts_children_only_through_fork_safe():

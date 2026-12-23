@@ -70,6 +70,7 @@ def _fail(exc: BaseException, hint: Optional[str] = None, **extra: Any) -> str:
     """The uniform soft failure: never raise out of a tool."""
     out: Dict[str, Any] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     out.update(extra)
+    hint = getattr(exc, "hint", None) or hint
     if hint:
         out["hint"] = hint
     return _dumps(out)

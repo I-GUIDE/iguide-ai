@@ -406,6 +406,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 380 | [An update waits for the turns under way](#stage-380) | 2026-12-23 | A restart ends every turn under way: on 2026-10-02 a change of the default model cut eight. `deploy/update.py` builds the images while the agent works, has it take no new question, waits until no turn is under way, and starts what has changed. A question that comes meanwhile is refused before anything is done for it, and the page sends it again until the new agent answers |
 | 381 | [The tiles of an embedding sweep are counted before it starts, and a large sweep is the user's to approve](#stage-381) | 2026-12-23 | `embed_zones` has no cap, since what a cap leaves out does not show on the map. A county's 48 tracts need 1,140 tiles, each a request to the imagery provider. The tiles are now counted as the service plans them: above 300 the user is asked, above 3,000 the sweep is refused, and one that ran out of its 15 minutes is not started again for half an hour |
 | 382 | [Every tool call has a time limit, and Stop ends the wait for any tool](#stage-382) | 2026-12-23 | No built-in tool declared a limit, so a service that did not answer held the turn, and Stop only freed the page. A call now ends after 300 s unless its tool keeps a limit of its own, Stop ends the turn within about 3 s, a notebook cell or a hub command is interrupted, and what a call left behind returns later is dropped. A command shows how long each tool's calls take |
+| 383 | [The statistics of a large layer cannot use up the agent's memory](#stage-383) | 2026-12-23 | A regression on 6,000 polygons took 1.8 GB and regions of 20,000 took 4.7 GB, in the one process that answers everybody. A large regression is now fitted with sparse matrices, regions are made in a process of their own that Stop ends, pairs of neighbours are counted before they are held, and 100,000 areas take about 0.6 GB in each of these tools |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32295,3 +32296,66 @@ of the turn at the moment of Stop, without the three seconds: a code run could t
 
 **Tests.** `test_tool_limits.py` (25), and cases for a real notebook kernel, the hub's notebook runs, commands and users' tools, and the page's trace. 54 deliberate mistakes were
 all noticed. One of them first left a test waiting for ever, so the test now fails at once instead. The full suite passes (8,065 tests).
+
+## Stage 383 — The statistics of a large layer cannot use up the agent's memory {#stage-383}
+
+**Why.** One process answers everybody, and several statistics held a number for every pair of areas in it. `spatial_regression` took 1.8 GB for 6,000 polygons, and for 20,000 it
+had not ended after 90 seconds. `regionalize` took 4.7 GB for 20,000. A distance band that reaches across a layer of 20,000 points pairs every point with every other one, which
+is 400 million pairs or about 120 GB. One area far away from the rest is enough for that, because the default distance is the smallest one that leaves no area alone. The two
+hot-spot maps kept every simulated value, 2 GB for 100,000 areas.
+
+**What the tools take now.** Both columns are the time and the additional memory of one call. Two calls ran at a time, on a machine with four processors.
+
+| Tool | Polygons | Before | Now |
+|---|---|---|---|
+| `spatial_regression` | 4,900 | 47 s, 1,356 MB | 3.0 s, 168 MB |
+| `spatial_regression` | 20,000 | not ended after 90 s | 14 s, 245 MB |
+| `spatial_regression` | 100,000 | not tried | 49 s, 620 MB |
+| `regionalize` | 8,100 | 5.1 s, 920 MB | 6.1 s, 177 MB |
+| `regionalize` | 20,000 | 44 s, 4,800 MB | 7.7 s, 240 MB |
+| `regionalize` | 100,000 | about 120 GB, not tried | 29 s, 612 MB |
+| `local_moran_lisa` | 100,000 | 35 s, 2,088 MB | 41 s, 621 MB |
+| `local_getis_ord` | 100,000 | 35 s, 2,129 MB | 56 s, 623 MB |
+
+**A regression on more than 1,000 areas is fitted with sparse matrices.** The maximum likelihood fit of spreg holds several matrices of areas by areas. The same likelihood can be
+computed from the pairs of neighbours alone, and `_sparse_ml` maximises it that way. On 1,024 areas it gives spreg's coefficients, likelihood, AIC and residuals to six digits, in
+a tenth of the time. One number is computed another way. The standard error of the spatial coefficient comes from the curvature of the likelihood at its maximum, not from the
+trace of an inverted matrix, and it was within 2 % of spreg's. The result says so. Up to 1,000 areas spreg fits as before.
+
+**Regions are made in a process of their own.** GeoDa's algorithms can search for minutes, nothing can tell them to stop, and on neighbours that they cannot divide they crash. In
+the agent's own process such a crash ends the server and every turn on it. `regionalize` now writes the neighbours and the columns into a folder and starts
+`analysis_regions_worker.py`, which gets nothing of the agent's environment. Stop ends it, and so do a limit of four minutes and the end of the call. A crash is an error that the
+model can read, with a way on. The function that watches such a process, `run_watched`, was admin mode's and is in `fork_safe.py` now.
+
+**More than 10,000 areas are grouped by Ward's clustering.** SKATER, REDCAP and SCHC hold 12 bytes for every pair of areas. The tracts of any state fit, since California has the
+most with 9,129. For a larger layer `method="auto"`, which is the default now, takes Ward's clustering from scikit-learn. It joins only areas that touch, and a test holds it to
+the regions of GeoDa's own SCHC with Ward's linkage. The result says that it ran and why. Somebody who names SKATER for a larger layer gets no other method in its place. They are
+told how much memory it would take and that `method='ward'` works.
+
+**A layer may have three million pairs of neighbours.** One pair takes 170 to 300 bytes. The pairs of a distance band are counted first, which holds none of them, and a refusal
+names the largest distance that fits, or the number of nearest neighbours that does.
+
+**The number of random reshufflings depends on the layer.** A model could ask for 99,999 of them on any layer. On 20,000 polygons it now gets 31,584, with a note that also names
+the smallest p-value they can give. The default of 999 is not lowered.
+
+**Three results differ from before.**
+
+- The z-score of a local Moran's I came from the simulated values, which are no longer kept. It now comes from the exact mean and variance of what is simulated, so it does not
+depend on the draw. In the median it moved by 0.01 to 0.04. The p-values and the classes are the same.
+
+- A p-value of exactly 0.01 counted as "p < 0.01" on the Gi\* map, because esda stores it in 32 bits, a little below 0.01. It counts as "p < 0.05" now.
+
+- The spatial coefficient of a regression was listed under spreg's bare name, `W_pop` for example. The table says "(rho, spatial lag)" or "lambda (spatial error)" beside it now.
+
+**What it leaves.** `cluster_points` and the joins can also hold a great many pairs, and that is a stage of its own. Max-p takes over a minute on the 1,332 tracts of Cook County
+and may run into its limit. The process that makes the regions can hold up to 1.2 GB beside the agent. Writing the map of 100,000 polygons still keeps everybody else waiting for
+some seconds, which is the next stage.
+
+**Ways not taken.** The other methods of spreg: `ord` holds the same matrices, and `LU` inverts the whole matrix after the fit. Two-stage least squares, which needs no
+determinant: where the variables explain little, its estimate is far less certain. On 3,600 areas with an r² of 4 % the spread of the spatial coefficient was 0.098, against 0.015
+with maximum likelihood. The regression in a process of its own: it would protect the server, but the machine would still have to have the memory.
+
+**Tests.** `test_large_spatial_statistics.py` (43) compares the sparse fit with spreg's for both models, the regions of all six methods with GeoDa's own, and the z-scores with
+99,999 simulations. The last one found a mistake in the first version: esda's local I has a factor of (n - 1) / n that its exact moments do not have, so on 25 areas the z-scores
+were 4 % too small. The process that makes the regions is ended by a Stop, by its limit and by a call that was given up on. 49 deliberate mistakes were all noticed. The full
+suite passes (8,111 tests).

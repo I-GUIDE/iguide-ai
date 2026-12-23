@@ -40,7 +40,8 @@ import os
 import shutil
 import subprocess
 import sys
-from typing import Any, Mapping, Optional, Sequence, Union
+import time
+from typing import Any, Mapping, Optional, Sequence, Tuple, Union
 
 StrPath = Union[str, "os.PathLike[str]"]
 
@@ -115,6 +116,30 @@ def popen(args: Union[StrPath, Sequence[StrPath]], *, cwd: Optional[StrPath] = N
     return subprocess.Popen(argv, executable=program, env=env, close_fds=False, **kwargs)
 
 
+def run_watched(argv: Sequence[str], timeout: float, **kwargs: Any) -> Tuple[int, str, str]:
+    """``(returncode, stdout, stderr)`` of one child, which ends with the turn or the admin run
+    that it works for (stage 346), and with a tool call that was given up on. Raises
+    ``TurnCancelled`` after a Stop, and ``TimeoutExpired`` past ``timeout``, with the child dead."""
+    from agent_runtime import turn_control
+
+    child = popen(list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            out, err = child.communicate(timeout=turn_control.POLL_S)
+            return child.returncode, out or "", err or ""
+        except subprocess.TimeoutExpired:
+            if time.monotonic() < deadline and not (turn_control.cancel_requested() or turn_control.gone_on()):
+                continue
+        # Waited for, not read to its end: a grandchild may still hold the pipes open.
+        child.kill()
+        child.wait()
+        child.stdout.close()
+        child.stderr.close()
+        turn_control.raise_if_cancelled()
+        raise subprocess.TimeoutExpired(list(argv), timeout)
+
+
 def _program_path(name: str, env: Optional[Mapping[str, str]]) -> str:
     """``name`` as a path, searched on ``env``'s PATH as subprocess would, or FileNotFoundError.
 
@@ -130,4 +155,4 @@ def _program_path(name: str, env: Optional[Mapping[str, str]]) -> str:
     return found
 
 
-__all__ = ["avoids_fork", "popen", "run"]
+__all__ = ["avoids_fork", "popen", "run", "run_watched"]
