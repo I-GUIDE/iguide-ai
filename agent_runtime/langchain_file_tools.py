@@ -4,126 +4,19 @@ import csv
 import io
 import json
 import os
-import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
-from .file_store import (create_output_file, current_session, find_files, get_file_record,
-                         managed_path_record, resolve_file_id, storage_root)
+from .file_store import (create_output_file, current_session, find_files, managed_path_record,
+                         require_stored_file, resolve_file_id, storage_root)
 from agent_runtime.tool_args import accept_null_defaults
 
 DEFAULT_MAX_CHARS = 12000
 DEFAULT_MAX_ROWS = 20
 
 
-def _repo_root() -> Path:
-    return Path(__file__).resolve().parent.parent
-
-
-def _allowed_roots() -> List[Path]:
-    roots = {_repo_root().resolve(), storage_root().resolve()}
-    upload_folder = os.getenv("UPLOAD_FOLDER")
-    if upload_folder:
-        roots.add(Path(upload_folder).expanduser().resolve())
-    return sorted(roots)
-
-
-def _find_managed_record_by_name(filename: str) -> Optional[Dict[str, Any]]:
-    """The stored file a bare ``filename`` names for THIS caller, or None: the newest record
-    with exactly that name among those ``find_files`` lets this conversation and this user see.
-
-    This was a scan of every conversation's uploads/ and outputs/ for an on-disk name ending in
-    ``__<filename>``, and it checked neither the conversation nor the owner, so bob read alice's
-    ``summary.md`` by name while find_files hid it from him. find_files is where both scopes are
-    applied, so a name goes through it.
-
-    The unowned legacy pool stays readable, because find_files keeps it for reuse, and it competes
-    on recency like everything else. Uploads carry no conversation either (the upload route binds
-    the user, not the thread), so ranking this conversation's own files first would put an older
-    output above the file the user just re-uploaded under the same name.
-    """
-    if not filename or any(sep in filename for sep in ("/", "\\")):
-        return None
-    # find_files matches a substring, so only the exact name counts: "summary.md" is neither
-    # "old_summary.md" nor "final__summary.md", which the suffix scan matched. And no page, since
-    # find_files sorts every match before cutting one, and newer near-misses would fill it.
-    for record in find_files(name=filename, limit=sys.maxsize):
-        if record.get("filename") == filename:
-            return record
-    return None
-
-
-def _resolve_local_allowed_path(path: str, *, must_exist: bool = True, for_write: bool = False
-                                ) -> Tuple[Path, Optional[Dict[str, Any]]]:
-    ref = str(path or "").strip()
-    raw_candidate = Path(ref).expanduser()
-    if raw_candidate.is_absolute():
-        candidates = [raw_candidate.resolve()]
-    else:
-        candidates = [
-            (storage_root() / raw_candidate).resolve(),
-            (_repo_root() / raw_candidate).resolve(),
-        ]
-
-    allowed = _allowed_roots()
-    for candidate in candidates:
-        # A path into the store's own directories is the record it names, with that record's
-        # checks, whichever allowed root it came in under. A refused read is skipped exactly as a
-        # missing file is; a refused write says why, and never falls through to another root.
-        try:
-            record = managed_path_record(candidate, write=for_write)
-        except ValueError:
-            if for_write:
-                raise
-            continue
-        if record is not None:
-            return resolve_file_id(str(record["file_id"])), record
-        if not any(candidate == root or root in candidate.parents for root in allowed):
-            continue
-        if must_exist and not candidate.exists():
-            continue
-        return candidate, None
-
-    allowed_list = ", ".join(str(root) for root in allowed)
-    if must_exist:
-        checked = ", ".join(str(candidate) for candidate in candidates)
-        raise ValueError(f"file does not exist: {ref}; checked: {checked}")
-    raise ValueError(f"path must be inside an allowed root: {allowed_list}")
-
-
-def _resolve_allowed_path(path: str, *, must_exist: bool = True, for_write: bool = False
-                          ) -> Tuple[Path, Optional[Dict[str, Any]]]:
-    ref = str(path or "").strip()
-    if not ref:
-        raise ValueError("path is required")
-
-    # A write names a path. write_text_file sends anything that could be an id or a stored
-    # filename to create_output_file, so only a path reaches here to be written.
-    if for_write:
-        return _resolve_local_allowed_path(ref, must_exist=must_exist, for_write=True)
-
-    record = get_file_record(ref)
-    if record:
-        return resolve_file_id(ref), record
-
-    record = _find_managed_record_by_name(ref)
-    if record:
-        return resolve_file_id(str(record["file_id"])), record
-
-    return _resolve_local_allowed_path(ref, must_exist=must_exist)
-
-
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
-
-
-def _display_filename(path: Path, record: Optional[Dict[str, Any]]) -> str:
-    if record and record.get("filename"):
-        return str(record["filename"])
-    name = path.name
-    if "__" in name:
-        return name.split("__", 1)[1] or name
-    return name
 
 
 def _truncate(text: str, max_chars: int) -> str:
@@ -168,7 +61,7 @@ SEARCH_READ_BUDGET = int(os.getenv("AGENT_SEARCH_FILE_READS", "3") or 3)
 _SEARCH_READS: Dict[str, List[str]] = {}
 
 
-def _search_read_refusal(path: str, record: Optional[Dict[str, Any]]) -> Optional[str]:
+def _search_read_refusal(record: Dict[str, Any]) -> Optional[str]:
     try:
         from agent_runtime import turn_log
 
@@ -179,11 +72,11 @@ def _search_read_refusal(path: str, record: Optional[Dict[str, Any]]) -> Optiona
         run = f"{getattr(log, 'id', '')}:{turn_log.active_run() or 'search'}"
     except Exception:  # noqa: BLE001 - outside a turn there is nothing to limit
         return None
-    if record and str(record.get("kind") or "") == "output":
+    if str(record.get("kind") or "") == "output":
         return ("not read: this file was produced by this conversation's own analysis, and its "
                 "results are already in the turn's record. The search step retrieves OUTSIDE "
                 "evidence (the knowledge base, catalogs, the web).")
-    key = str((record or {}).get("file_id") or path)
+    key = str(record["file_id"])
     seen = _SEARCH_READS.setdefault(run, [])
     if key in seen:
         return "not read again: this file was already read in this search step."
@@ -197,24 +90,20 @@ def _search_read_refusal(path: str, record: Optional[Dict[str, Any]]) -> Optiona
 
 
 def read_text_file_tool(path: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
-    resolved, record = _resolve_allowed_path(path, must_exist=True)
-    refusal = _search_read_refusal(path, record)
+    resolved, record = require_stored_file(path)
+    refusal = _search_read_refusal(record)
     if refusal:
-        return json.dumps({"ok": False, "file_id": (record or {}).get("file_id"),
-                           "filename": _display_filename(resolved, record), "error": refusal})
-    if not resolved.is_file():
-        raise ValueError(f"path is not a file: {resolved}")
+        return json.dumps({"ok": False, "file_id": record["file_id"], "filename": record["filename"], "error": refusal})
 
     text = _read_text(resolved)
     payload = {
-        "file_id": (record or {}).get("file_id"),
-        "filename": _display_filename(resolved, record),
+        "file_id": record["file_id"],
+        "filename": record["filename"],
         "path": str(resolved),
         "size_bytes": resolved.stat().st_size,
         "content": _truncate(text, max_chars),
+        "download_url": record.get("download_url"),
     }
-    if record:
-        payload["download_url"] = record.get("download_url")
     return json.dumps(payload, ensure_ascii=True, default=str)
 
 
@@ -224,25 +113,21 @@ def inspect_file_for_analysis_tool(
     max_chars: int = DEFAULT_MAX_CHARS,
     max_rows: int = DEFAULT_MAX_ROWS,
 ) -> str:
-    resolved, record = _resolve_allowed_path(path, must_exist=True)
-    refusal = _search_read_refusal(path, record)
+    resolved, record = require_stored_file(path)
+    refusal = _search_read_refusal(record)
     if refusal:
-        return json.dumps({"ok": False, "file_id": (record or {}).get("file_id"),
-                           "filename": _display_filename(resolved, record), "error": refusal})
-    if not resolved.is_file():
-        raise ValueError(f"path is not a file: {resolved}")
+        return json.dumps({"ok": False, "file_id": record["file_id"], "filename": record["filename"], "error": refusal})
 
     suffix = resolved.suffix.lower()
     text = _read_text(resolved)
     payload: Dict[str, Any] = {
-        "file_id": (record or {}).get("file_id"),
+        "file_id": record["file_id"],
         "path": str(resolved),
-        "filename": _display_filename(resolved, record),
+        "filename": record["filename"],
         "question": question or "",
         "size_bytes": resolved.stat().st_size,
+        "download_url": record.get("download_url"),
     }
-    if record:
-        payload["download_url"] = record.get("download_url")
 
     try:
         if suffix == ".csv":
@@ -270,22 +155,23 @@ def write_text_file_tool(path: str, content: str, overwrite: bool = False) -> st
         }
         return json.dumps(payload, ensure_ascii=True, default=str)
 
-    resolved, record = _resolve_allowed_path(path, must_exist=False, for_write=True)
-    existed_before = resolved.exists()
-    if existed_before and not overwrite:
-        raise ValueError(f"file already exists: {resolved}")
-
-    resolved.parent.mkdir(parents=True, exist_ok=True)
+    # A path names what is stored already, and only an output of this conversation is replaced by it.
+    record = managed_path_record(storage_root() / str(path or "").strip(), write=True)
+    if record is None:
+        raise ValueError(f"nothing is written at {path}. Save a file under a filename alone, without a folder; "
+                         "write_workspace_file writes into the working directory and its folders")
+    resolved = resolve_file_id(str(record["file_id"]))
+    if not overwrite:
+        raise ValueError(f"file already exists: {path}")
     resolved.write_text(content or "", encoding="utf-8")
     payload = {
-        "file_id": (record or {}).get("file_id"),
-        "filename": _display_filename(resolved, record),
+        "file_id": record["file_id"],
+        "filename": record["filename"],
         "path": str(resolved),
         "size_bytes": resolved.stat().st_size,
-        "overwritten": bool(overwrite and existed_before),
+        "overwritten": True,
+        "download_url": record.get("download_url"),
     }
-    if record:
-        payload["download_url"] = record.get("download_url")
     return json.dumps(payload, ensure_ascii=True, default=str)
 
 
@@ -354,16 +240,16 @@ def make_langchain_file_tools() -> List[Any]:
         StructuredTool.from_function(func=accept_null_defaults(read_text_file_tool),
             name="read_text_file",
             description=(
-                "Read a UTF-8 text-like file from an allowed local path and return its contents. "
-                "Input may be either a local path or an uploaded file_id. "
-                "Use for txt, md, py, csv, json, or other text files."
+                "Read a stored text file (txt, md, py, csv, json, ...) and return its contents. "
+                "`path` is its file_id or its filename, for an upload and for a file that a tool or "
+                "a code run saved."
             ),
             metadata={"category": "io"},
         ),
         StructuredTool.from_function(func=accept_null_defaults(inspect_file_for_analysis_tool),
             name="inspect_file_for_analysis",
             description=(
-                "Load a local file or uploaded file_id into an LLM-friendly JSON payload for interpretation. "
+                "Load a stored file, by its file_id or its filename, into an LLM-friendly JSON payload for interpretation. "
                 "For CSV returns header and sample rows, for JSON returns structural preview, "
                 "otherwise returns text content."
             ),
@@ -372,8 +258,8 @@ def make_langchain_file_tools() -> List[Any]:
         StructuredTool.from_function(func=accept_null_defaults(write_text_file_tool),
             name="write_text_file",
             description=(
-                "Write text output to a local file under an allowed root. "
-                "Use for saving summaries, reports, code, or extracted notes."
+                "Save text (a summary, a report, code, extracted notes) as a file, under a filename without a "
+                "folder. With overwrite=true it replaces this conversation's file of that name."
             ),
             metadata={"category": "io"},
         ),

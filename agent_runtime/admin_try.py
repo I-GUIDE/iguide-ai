@@ -243,7 +243,7 @@ def environment(places: Mapping[str, str], container: bool) -> Dict[str, str]:
     env.update({
         # A developer's own agent, on stores that start empty and go with the try.
         "AGENT_MODE": "local", "AGENT_DEV_USER": "admin", "AGENT_CHAT_API_KEY": "",
-        "AGENT_FILE_STORAGE_ROOT": f"{run}/files", "UPLOAD_FOLDER": f"{run}/uploads",
+        "AGENT_FILE_STORAGE_ROOT": f"{run}/files",
         "AGENT_CODE_RUNS_DIR": f"{run}/code_runs", "AGENT_GENERATED_SKILLS_ROOT": f"{run}/skills",
         "AGENT_SKILL_PATHS": f"{run}/skills",
         "OVERPASS_CACHE_DIR": f"{run}/overpass", "AGENT_QGIS_IMAGE": "",

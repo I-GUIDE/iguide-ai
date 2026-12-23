@@ -33,7 +33,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_CODE_EXEC_BACKEND", "local")
     monkeypatch.setenv("AGENT_CODE_EXEC", "1")
     monkeypatch.setenv("AGENT_PUBLIC_BASE_URL", "")
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     user = identity.set_user(identity.User(id="alice", role=4))
     session = file_store.set_session(THREAD)
     session_memory.clear_session(THREAD)

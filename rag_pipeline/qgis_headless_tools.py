@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 from agent_runtime import admin_containers, code_execution, fork_safe
+from agent_runtime.file_store import require_stored_file
 from rag_pipeline import qgis_basemap
 from rag_pipeline.qgis_job import MAX_FILES, Job, contained, image_named, late
 
@@ -495,10 +496,10 @@ def qgis_metric_buffer_tool(
     segment_count = _bounded_int(segments, default=12, minimum=1, maximum=96)
     target_crs = str(target_crs or "EPSG:4326").strip()
     _known_crs(target_crs, "target_crs")
+    name, bar, sublayer = layer.partition("|")
+    layer = require_stored_file(name)[1]["file_id"] + bar + sublayer
     with Job() as job:
         source = job.place(layer)
-        if contained() and str(job.folder) not in source:      # the agent reads it too, for its projection
-            raise ValueError(f"unknown file_id or path: {layer}")
         projected_crs = _metric_crs(str(projected_crs or "").strip(), source)
         projected, buffered = (str(job.folder / "tmp" / name) for name in ("projected.gpkg", "buffered.gpkg"))
         answer = _process(job, [

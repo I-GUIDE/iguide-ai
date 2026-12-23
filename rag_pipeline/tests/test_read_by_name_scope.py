@@ -32,7 +32,6 @@ from agent_runtime.langchain_file_tools import (inspect_file_for_analysis_tool,
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path))
     monkeypatch.setenv("AGENT_PUBLIC_BASE_URL", "")
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     return tmp_path
 
 
@@ -265,6 +264,7 @@ def test_write_text_file_does_not_reach_another_users_file_through_the_scan():
     found alice's `notes__.md` (stored as `file_<id>__notes__.md`) and overwrote it."""
     rec = write("alice", "conv-alice", "notes__.md", "ALICE NOTES")
 
-    as_caller("bob", "conv-bob", lambda: write_text_file_tool(".md", "BOB WAS HERE", overwrite=True))
+    with pytest.raises(ValueError, match="nothing is written at .md"):
+        as_caller("bob", "conv-bob", lambda: write_text_file_tool(".md", "BOB WAS HERE", overwrite=True))
 
     assert file_store.resolve_file_id(rec["file_id"]).read_text() == "ALICE NOTES"

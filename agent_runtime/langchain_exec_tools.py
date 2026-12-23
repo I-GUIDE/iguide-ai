@@ -55,45 +55,11 @@ def _max_input_bytes() -> Optional[int]:
     return int(max(1.0, mb) * 1024 * 1024)
 
 
-def _resolve_input_file(ref: str) -> Tuple[Path, Optional[Dict[str, Any]]]:
-    """Resolve an uploaded ``file_id`` (or an allowed local path) to a host path.
+def _resolve_input_file(ref: str) -> Tuple[Path, Dict[str, Any]]:
+    """The host path and record of the stored file that ``ref`` names."""
+    from agent_runtime.file_store import require_stored_file
 
-    Returns ``(host_path, record_or_None)``.  Raises ``ValueError`` if the
-    reference cannot be resolved.
-    """
-    from agent_runtime.file_store import get_file_record, resolve_file_id
-
-    ref = str(ref or "").strip()
-    if not ref:
-        raise ValueError("empty file reference")
-    record = get_file_record(ref)
-    if record:
-        return resolve_file_id(ref), record
-    # Fall back to an allowed local path (same policy as the file tools).
-    from agent_runtime.langchain_file_tools import _resolve_allowed_path
-
-    path, rec = _resolve_allowed_path(ref, must_exist=True)
-    return path, rec
-
-
-def _free_dest(filename: str, taken: Any) -> str:
-    """A name in the work dir that nothing has claimed, derived from ``filename``.
-
-    Reached only when every name a file could use is taken by another input. An ugly name the
-    model can open beats a file it cannot reach at all.
-
-    ``taken`` must include the names later inputs will legitimately own, not just the ones
-    already handed out: searching only the latter let a derived name land on a filename a
-    subsequent input actually has, and that input then lost its own name and became reachable
-    by file_id alone — or, with no file_id, not at all.
-    """
-    base = str(filename or "input")
-    head, dot, tail = base.rpartition(".")
-    stem, suffix = (head, "." + tail) if dot and head else (base, "")
-    n = 2
-    while f"{stem}_{n}{suffix}" in taken:
-        n += 1
-    return f"{stem}_{n}{suffix}"
+    return require_stored_file(ref)
 
 
 def _build_staging(refs: List[str]) -> Tuple[List[Dict[str, str]], List[Dict[str, Any]], List[Dict[str, str]], List[Dict[str, Any]]]:
@@ -128,7 +94,7 @@ def _build_staging(refs: List[str]) -> Tuple[List[Dict[str, str]], List[Dict[str
         if src in seen_sources:  # same file referenced by id and filename/path
             continue
         try:
-            size = int((record or {}).get("size_bytes") or host_path.stat().st_size)
+            size = int(record.get("size_bytes") or host_path.stat().st_size)
         except OSError:
             size = 0
         if len(resolved) >= max_files:
@@ -141,12 +107,11 @@ def _build_staging(refs: List[str]) -> Tuple[List[Dict[str, str]], List[Dict[str
         seen_sources.add(src)
         total_bytes += size
         resolved.append({"ref": str(ref), "src": src,
-                         "filename": (record or {}).get("filename") or host_path.name,
-                         "file_id": (record or {}).get("file_id")})
+                         "filename": record.get("filename") or host_path.name, "file_id": record["file_id"]})
 
     # PASS 2 — allocate names.
     #
-    # A file_id is unique by construction, so every input that has one keeps it. The human
+    # A file_id is unique by construction, so every input keeps its own. The human
     # FILENAME is what gets contested, and it goes to the LAST input that claims it.
     #
     # That direction is the fix. `refs` arrives oldest-first — the session's earlier files,
@@ -157,25 +122,13 @@ def _build_staging(refs: List[str]) -> Tuple[List[Dict[str, str]], List[Dict[str
     # nothing on the surface to show for it. The reverse mistake — asking for an older file by
     # bare name after re-uploading a different one under that name — is both rarer and
     # ambiguous to a human reader too.
-    filename_owner: Dict[str, int] = {}
-    for i, entry in enumerate(resolved):
-        if entry["filename"]:
-            filename_owner[str(entry["filename"])] = i
-
-    # Every name that will legitimately be owned, so a derived fallback cannot take one.
-    taken: set[str] = {str(e["file_id"]) for e in resolved if e["file_id"]} | set(filename_owner)
+    filename_owner = {str(entry["filename"]): i for i, entry in enumerate(resolved)}
 
     for i, entry in enumerate(resolved):
-        names: List[str] = []
-        if entry["file_id"]:
-            names.append(str(entry["file_id"]))
-        filename = str(entry["filename"] or "")
-        if filename and filename_owner.get(filename) == i and filename not in names:
+        names = [str(entry["file_id"])]
+        filename = str(entry["filename"])
+        if filename_owner[filename] == i and filename not in names:
             names.append(filename)
-        if not names:
-            dest = _free_dest(filename or "input", taken)
-            taken.add(dest)
-            names.append(dest)
         for dest in names:
             staging.append({"source": entry["src"], "dest": dest})
         # `available_as` is what the model is told to open, so it must be the names this file
@@ -281,10 +234,8 @@ def _file_ids_named_in(source: str) -> List[str]:
 def _readable_ids(ids: List[str]) -> Tuple[List[str], List[Dict[str, str]]]:
     """Split ids the code names into those THIS caller may read and those it may not.
 
-    Through ``get_file_record`` only, the lookup an explicit ``input_files`` id gets, with its
-    owner check (Stage 30). Another user's id is refused the same way as one never minted. The
-    path fallback ``_resolve_input_file`` has is deliberately not used here: a token found in
-    program text is never read as a host path.
+    Through ``get_file_record``, the lookup an explicit ``input_files`` id gets, with its owner
+    check (Stage 30). Another user's id is refused the same way as one never minted.
     """
     from agent_runtime.file_store import get_file_record
 
@@ -537,9 +488,9 @@ def make_code_execution_tools(
     # the same fix a patch. They act on the conversation's durable working directory directly
     # (no container), so they are cheap and take effect on the next execute_code.
     #
-    # The agent's general file tools cannot serve this purpose — they are rooted at the repo,
-    # the file store and UPLOAD_FOLDER, and turn a bare filename into a managed store output,
-    # so they would appear to edit the workspace while never touching it.
+    # The agent's general file tools cannot serve this purpose: they see stored files only, and
+    # turn a bare filename into a managed store output, so they would appear to edit the workspace
+    # while never touching it.
 
     def _workspace_error(exc: Exception) -> str:
         return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=True)

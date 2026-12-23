@@ -280,16 +280,16 @@ def test_a_named_projection_is_used(qgis):
         qgis_metric_buffer_tool(a_file(), 500, projected_crs="EPSG:26916", target_crs="EPSG:nothing")
 
 
-def test_a_layer_that_is_no_stored_file_is_not_looked_at(qgis, tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["dev", "local"])
+def test_a_layer_that_is_no_stored_file_is_not_looked_at(qgis, tmp_path, monkeypatch, mode):
     """The agent reads the layer too, to find its projection, and a path would be one of the agent's own disk."""
+    monkeypatch.setenv("AGENT_MODE", mode)
     layer = tmp_path / "sites.geojson"
     layer.write_bytes(file_store.resolve_file_id(points((-88.2, 40.1))).read_bytes())
     for name in (str(layer), f"{layer}|layername=sites", "nowhere.geojson", "file_000000000000"):
-        with pytest.raises(ValueError, match="unknown file_id or path"):
+        with pytest.raises(ValueError, match="unknown file"):
             qgis_metric_buffer_tool(name, 500)
     assert qgis.asked == []
-    monkeypatch.setenv("AGENT_MODE", "local")                    # one's own machine, and one's own QGIS on it
-    assert json.loads(qgis_metric_buffer_tool(str(layer), 500))["projected_crs"] == "EPSG:32616"
 
 
 def test_a_layer_without_a_projection_is_told_how_to_get_one(qgis, tmp_path):

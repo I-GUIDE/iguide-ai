@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 from contextvars import ContextVar
@@ -390,11 +391,8 @@ def may_replace(record: Dict[str, Any]) -> bool:
 # ---------------------------------------------------------------------------
 # A PATH into the store, as distinct from an id or a name
 # ---------------------------------------------------------------------------
-# The file tools resolve a path under their allowed roots, and the store is under one of them:
-# the storage root is a root itself, the default store sits inside the repo root, and
-# .env.example points UPLOAD_FOLDER at its uploads/. So a path reached a stored file with neither
-# check above, and could write one. Every record already reports its file's path to the model,
-# which hands it back, so a path is honoured as the record it names, with that record's checks.
+# Every record reports its file's path to the model, which hands it back. So a path is honoured as
+# the record that it names, with that record's checks.
 
 _MANAGED_DIRS = ("uploads", "outputs", "metadata")
 
@@ -600,6 +598,45 @@ def conversation_files() -> Dict[str, Dict[str, Any]]:
         if record_owner(record) == owner and record.get("filename"):
             named.setdefault(str(record["filename"]), record)
     return named
+
+
+def stored_file(ref: Any) -> Optional[Dict[str, Any]]:
+    """The record of the stored file that ``ref`` names for this caller, or None: by its id, by its path in the
+    store, which a record reports, or by its filename.
+
+    A file that a tool opens because a model named it is found here and nowhere else (stage 372). The agent's
+    process can read far more of the disk than its caller may: the deployment's own files, and what the store
+    keeps of other people's conversations.
+
+    A filename is matched whole, and the newest is taken among those that ``find_files`` lets this conversation
+    and this user see. The unowned legacy pool competes on recency like everything else. Uploads may carry no
+    conversation, so ranking this conversation's own files first would put an older output above the file that
+    the user has just uploaded again under the same name."""
+    text = str(ref or "").strip()
+    record = get_file_record(text)
+    if record is not None or not text:
+        return record
+    if "/" in text or "\\" in text:
+        try:
+            return managed_path_record(storage_root() / text)  # an absolute path stays what it is
+        except (OSError, ValueError):
+            return None
+    # No page: find_files matches a part of a name, and newer near-misses would fill one.
+    return next((record for record in find_files(name=text, limit=sys.maxsize)
+                 if record.get("filename") == text), None)
+
+
+def require_stored_file(ref: Any) -> Tuple[Path, Dict[str, Any]]:
+    """The path and record of the stored file that ``ref`` names. Where there is none, the refusal names what
+    there is, and reads the same whether the file is missing or another user's."""
+    record = stored_file(ref)
+    if record is None:
+        here = [f"{name} ({own['file_id']})" for name, own in list(conversation_files().items())[:8]]
+        raise ValueError(
+            f"unknown file {str(ref or '')[:200]!r}. A stored file is named by its file_id or its filename"
+            + (f", and this conversation's newest are {', '.join(here)}" if here else "")
+            + ". A file that is only in the working directory is opened by code.")
+    return resolve_file_id(str(record["file_id"])), record
 
 
 def resolve_file_ref(ref: str, *, suffix: Optional[str] = None
@@ -871,7 +908,7 @@ def file_content_key(ref: Any) -> str:
         return ""
     path: Optional[Path] = None
     try:
-        record = get_file_record(text)
+        record = stored_file(text)
     except Exception:  # noqa: BLE001 - an unreadable record is treated as no record
         record = None
     if record:
@@ -898,6 +935,7 @@ def file_content_key(ref: Any) -> str:
 
 
 __all__ = [
+    "conversation_files",
     "create_output_file",
     "create_output_file_from_path",
     "file_content_key",
@@ -908,8 +946,10 @@ __all__ = [
     "managed_path_record",
     "maybe_sweep_expired_files",
     "require_file_record",
+    "require_stored_file",
     "resolve_file_id",
     "save_uploaded_file",
     "storage_root",
+    "stored_file",
     "sweep_expired_files",
 ]

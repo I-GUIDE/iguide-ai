@@ -48,28 +48,11 @@ _SELF_CONTAINED = {".geojson", ".json", ".gpkg", ".parquet", ".geoparquet", ".fg
 _SHAPE_PARTS = {".shp", ".shx", ".dbf", ".prj", ".cpg", ".qix", ".sbn", ".sbx", ".qpj", ".aih", ".ain"}
 
 
-def _resolve(ref: str) -> Tuple[Path, Optional[Dict[str, Any]]]:
-    """Resolve an uploaded file_id (preferred) or an on-disk path to (Path, record)."""
-    from agent_runtime.file_store import get_file_record, managed_path_record, resolve_file_id
+def _resolve(ref: str) -> Tuple[Path, Dict[str, Any]]:
+    """The path and record of the stored file that ``ref`` names."""
+    from agent_runtime.file_store import require_stored_file
 
-    ref = str(ref or "").strip()
-    if not ref:
-        raise ValueError("empty file reference")
-    record = get_file_record(ref)
-    if record:
-        return resolve_file_id(ref), record
-    p = Path(ref).expanduser()
-    # A path into the store's own directories is the record it names, with that record's checks.
-    # Refused, it is reported exactly as a path that does not exist.
-    try:
-        record = managed_path_record(p)
-    except ValueError:
-        raise ValueError(f"unknown file_id or path: {ref}") from None
-    if record:
-        return resolve_file_id(str(record["file_id"])), record
-    if p.is_file():
-        return p.resolve(), None
-    raise ValueError(f"unknown file_id or path: {ref}")
+    return require_stored_file(ref)
 
 
 def _true_name(path: Path, record: Optional[Dict[str, Any]]) -> str:
@@ -343,14 +326,14 @@ def styling_parent(file_id: Any, gdf: Any) -> Optional[str]:
     a new result and keeps its own.
     """
     try:
-        from agent_runtime.file_store import get_file_record, resolve_file_id
+        from agent_runtime.file_store import get_file_record, resolve_file_id, stored_file
 
         # Cheap first: no colour or style column, no styling copy (most code outputs stop here,
         # before any parent is read).
         if gdf is None or len(gdf) == 0 or not any(_STYLE_COLUMN_RE.search(str(c))
                                                    for c in gdf.columns):
             return None
-        record = get_file_record(str(file_id)) or {}
+        record = stored_file(file_id) or {}
         parents = list(((record.get("lineage") or {}).get("parents")) or [])
         if not parents:
             return None
@@ -390,11 +373,11 @@ def layer_source_key_for(file_id: Any, read_path: Any, gdf: Any) -> Tuple[str, O
     so the recolour came up as a second layer. A copy now carries the key of the layer it stands
     for (`layer_source_key`, set when add_map_layer writes it), and that key wins here.
     """
-    from agent_runtime.file_store import get_file_record, resolve_file_id
+    from agent_runtime.file_store import resolve_file_id, stored_file
 
     def recorded(ref: Any) -> Optional[str]:
         try:
-            return (get_file_record(str(ref)) or {}).get("layer_source_key") or None
+            return (stored_file(ref) or {}).get("layer_source_key") or None
         except Exception:  # noqa: BLE001
             return None
 

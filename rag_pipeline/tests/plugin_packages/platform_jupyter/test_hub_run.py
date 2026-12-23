@@ -30,7 +30,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_USER", "alice")
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_TOKEN", "tok")
     monkeypatch.delenv("AGENT_PLATFORM_JUPYTER_AUTH", raising=False)
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     session = file_store.set_session(SESSION)
     yield tmp_path
     file_store.reset_session(session)

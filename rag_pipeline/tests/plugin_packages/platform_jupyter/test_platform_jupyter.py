@@ -34,7 +34,6 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_URL", URL)
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_USER", "iguide-agent-test")
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_TOKEN", TOKEN)
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     user = identity.set_user(identity.User(id="alice", role=4))
     session = file_store.set_session(SESSION)
     yield tmp_path

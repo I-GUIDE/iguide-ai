@@ -32,6 +32,13 @@ def _call(tool_name, **kwargs):
     return json.loads(_tools()[tool_name].invoke(kwargs))
 
 
+def _stored(path) -> str:
+    """The id of a stored copy of the file at ``path``: a tool opens stored files only (stage 372)."""
+    from agent_runtime.file_store import create_output_file_from_path
+
+    return create_output_file_from_path(path)["file_id"]
+
+
 def _written(result, storage_root):
     """Parse the GeoJSON the tool actually wrote (proves style_by is really in the file)."""
     root = Path(storage_root)
@@ -56,7 +63,7 @@ def data(store, tmp_path):
     def write(gdf, stem):
         path = work / f"{stem}.geojson"
         gdf.to_file(path, driver="GeoJSON")
-        return str(path)
+        return _stored(path)
 
     tracts = gpd.GeoDataFrame(
         {"state": ["IL", "IL", "IN"], "pop": [100, 200, 300], "label": ["a", "b", "c"]},
@@ -340,7 +347,7 @@ def test_web_mercator_input_is_measured_in_utm_not_in_mercator_metres(store, tmp
                            crs="EPSG:4326").to_crs("EPSG:3857")
     path = work / "merc_points.geojson"
     pts.to_file(path, driver="GeoJSON")
-    r = _call("buffer_layer", file_id=str(path), distance=10, units="km")
+    r = _call("buffer_layer", file_id=_stored(path), distance=10, units="km")
     assert r["ok"] is True
     assert r["buffer_crs"].startswith("EPSG:326"), r["buffer_crs"]
     assert r["total_area_km2"] == pytest.approx(314.16, rel=0.02)
@@ -351,10 +358,10 @@ def test_inputs_in_different_crs_are_aligned(store, tmp_path, data):
     """A 3857 target and a 4326 clip must still overlap after alignment."""
     work = tmp_path / "mixed"
     work.mkdir()
-    tracts = gpd.read_file(data["tracts"]).to_crs("EPSG:3857")
+    tracts = gpd.read_file(tmp_path / "work" / "tracts.geojson").to_crs("EPSG:3857")
     path = work / "tracts_3857.geojson"
     tracts.to_file(path, driver="GeoJSON")
-    r = _call("clip_layer", target_file_id=str(path), clip_file_id=data["city"])
+    r = _call("clip_layer", target_file_id=_stored(path), clip_file_id=data["city"])
     assert r["ok"] is True and r["feature_count"] == 3
     assert r["crs"] == "EPSG:4326"
 
@@ -362,7 +369,7 @@ def test_inputs_in_different_crs_are_aligned(store, tmp_path, data):
 def test_accepts_csv_with_coordinates(store, tmp_path):
     csv = tmp_path / "sites.csv"
     csv.write_text("site,latitude,longitude\na,40.05,-88.25\nb,40.05,-88.05\n", encoding="utf-8")
-    r = _call("buffer_layer", file_id=str(csv), distance=1, units="km")
+    r = _call("buffer_layer", file_id=_stored(csv), distance=1, units="km")
     assert r["ok"] is True and r["feature_count"] == 2
     assert r["crs"] == "EPSG:4326"
 

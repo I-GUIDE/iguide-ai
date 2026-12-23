@@ -31,7 +31,6 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
     monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path / "work"))
     monkeypatch.setenv("AGENT_PUBLIC_BASE_URL", "")
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     return tmp_path
 
 

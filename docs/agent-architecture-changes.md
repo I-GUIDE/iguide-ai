@@ -394,6 +394,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 369 | [Every tool call is put to the guards, and an edit stays with its message](#stage-369) | 2026-12-23 | Reading the changed files for their reviewers found faults on both sides. In the agent, the calls made to answer "what can you do?" were put to no guard, and that answer named 22 tools that a client without a map does not have. On the page, an edit that was open while the user went to another conversation cut that one at the same place |
 | 370 | [QGIS works in a container of its own](#stage-370) | 2026-12-23 | QGIS was a child of the agent's process, with the agent's disk, network and settings, and some of its algorithms run Python, make web requests or read settings. Each call works in a container without a network now, on copies of the files it names, and what it makes becomes stored files. On the way: a buffer in metres was made in the UTM zone of Illinois wherever the data lay, so 500 m were 445 m in San Francisco. It is made in the layer's own zone now |
 | 371 | [Opening a stored file runs no code](#stage-371) | 2026-12-23 | A pickle runs code as it is opened, and two tools opened them in the agent's process: `kb_select_rows` a stored table, and `align_embedding_colors` an embedding package. A file that a user uploaded, or that sandboxed code saved, could so run code outside the sandbox. Neither opens one now, and a test reads all of the agent's code for it |
+| 372 | [A tool opens only what its caller may read](#stage-372) | 2026-12-23 | 37 of the 90 tools opened any path on the agent's disk that they were given, and `add_map_layer` put such a file on the map with a link to download it. Every tool now finds its files through one lookup in the file store, by id, filename or path in the store, for the caller only. A test calls every tool with files that its caller may not read |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31819,3 +31820,36 @@ one with two columns of the same name, is answered as text and not saved.
 that hold data and nothing else.
 
 **Tests.** Nine deliberate mistakes each fail one. Full suite: 7,785 passed, 51 skipped, none failed.
+
+## Stage 372 — A tool opens only what its caller may read {#stage-372}
+
+**Why.** Stages 21 and 30 decided who may read a stored file by its name, its id or its path. They left a path outside the store as it was: the geo tools, and the
+tools built on them, opened any that the agent's process could read. Measured by calling each tool with such a path for each argument that names a file: 37 of the
+90 tools opened it, through 74 of 111 arguments. `add_map_layer` put the file on the map, with a link to download the copy. The text-file tools stopped at three
+folders, but these were the agent's own checkout, the upload folder and the whole file store, which also holds conversations, skills and admin runs.
+
+**One lookup.** `file_store.require_stored_file` finds the file that a model named, by its id, its filename, or its path in the store as records report it. It checks
+the caller as stages 21 and 30 decided, and refuses everything else. The geo and analysis tools, `execute_code`, the text-file tools and the QGIS tools all use it.
+So a file has the same names everywhere. Until now a geo tool did not know a file by its filename. A layer drawn by its path in the store was a second layer beside
+the one drawn by its id, and is the same one now.
+
+**A refusal says what there is.** It lists the newest files of the conversation, each with its id. It reads the same for a file that is missing, one that is somebody
+else's, and one that is on the disk.
+
+**Local mode has the same rule.** There, a developer could name a path on their own disk. With a second rule, what is tried on a laptop would not be what is deployed.
+The page attaches a file in one step.
+
+**Writing by path.** `write_text_file` wrote anywhere below those three folders, the agent's own code among them. It saves under a filename now. A path replaces an
+output that this conversation made, as stage 30 decided, and nothing else.
+
+**What went.** The list of allowed folders, the variable `UPLOAD_FOLDER`, and the names that `execute_code` made up for inputs without an id. Every input has one now.
+
+**A test calls every tool.** `test_tools_open_stored_files.py` goes through every argument, of every tool of the single loop, whose name says that it may be a file.
+It expects each to ask the store. Then it gives each the names of six files that the caller may not read, and expects the answer that a name of nothing gets. A
+new tool is included without a line of its own. This is the test that found stage 371.
+
+**What it leaves.** A filename is found by reading all records, 74 to 91 ms at 1,400 of them (stage 21). An id costs one read, and tools hand ids on. In a QGIS call, a
+filename without an ending is not looked up, because most texts there are fields and choices. `MCP_server/notebook_workflow_builder.py` runs in the MCP server's
+own container and keeps its own list of folders.
+
+**Tests.** Seventeen deliberate mistakes each fail one. Full suite: 7,809 passed, 51 skipped, none failed.

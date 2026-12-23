@@ -30,7 +30,6 @@ from agent_runtime.supervisor import graph as sg
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path))
     monkeypatch.setenv("AGENT_PUBLIC_BASE_URL", "")
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     lft._SEARCH_READS.clear()
     return tmp_path
 

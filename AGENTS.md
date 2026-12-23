@@ -433,6 +433,13 @@ the manifests for the current inventory rather than a count in this file. This p
 wrong twice: "36 tools in six families" stood for weeks, and the correction to "53 in nine" was
 already one tool out ten days later.
 
+**A tool opens stored files only** (stage 372). What a model wrote for a file goes through
+`file_store.require_stored_file`: it knows a file by its id, its filename and its path in the store, checks
+the caller, and its refusal says what there is. Never open a `Path` made from an argument, in local mode
+either: the agent's process can read its own keys and other people's conversations.
+`test_tools_open_stored_files.py` calls every tool with names of what the caller may not read, and finds a
+new tool's arguments by their names.
+
 Two peers, `analyze` and `code`, share nearly all of it; each manifest's `peers` says which. The
 single loop does the work of both, so it takes a plugin that either of them binds
 (`TurnContext.loops`, stage 336). A
@@ -982,9 +989,9 @@ names in `/work`. Files are staged from three lists: the conversation's files, `
 every minted id (`file_` plus 12 hex digits) that the code, or an entrypoint file, spells out
 literally. A model holding a tool's `file_id` writes `gpd.read_file("file_…")` and lists nothing.
 It did that in all three live turns of 2026-10-08, and each turn paid one or two extra runs to
-find out. A named id goes through `get_file_record` only, the owner check a listed id gets
-(Stage 30), and never through the path fallback. Another user's id is refused with the same
-message as an id that was never minted. S30.7 has the trace.
+find out. A named id goes through `get_file_record`, the owner check a listed id gets
+(Stage 30). Another user's id is refused with the same message as an id that was never minted.
+S30.7 has the trace.
 
 **A conversation file the code names by filename is an input too, and an input the run rewrites
 is an output.** A tool's answer names its file both ways, and `gpd.read_file("Champaign_County.geojson")`
@@ -1151,8 +1158,8 @@ through a full LLM round trip. `edit_workspace_file` refuses a snippet that does
 exactly once, because replacing one of three identical lines produces code that runs and is
 wrong. These are registered only when there IS a durable workspace (`graph_runtime.py` wires
 `execute_code` without a session), and the agent's general file tools cannot substitute: they
-are rooted at the repo, the file store and `UPLOAD_FOLDER`, and turn a bare filename into a
-managed store output, so they would appear to edit the workspace while never touching it.
+see stored files only, and turn a bare filename into a managed store output, so they would
+appear to edit the workspace while never touching it.
 
 Three guards on that surface were each a live escape before they were closed. `entrypoint` is
 resolved through the same boundary as a written path and its failure is REPORTED, not

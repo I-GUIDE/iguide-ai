@@ -26,8 +26,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from agent_runtime import admin_containers, code_execution, deployment_mode, fork_safe, lineage
-from agent_runtime.file_store import (MINTED_ID, conversation_files, create_output_file_from_path, get_file_record,
-                                      managed_path_record, resolve_file_id, storage_root)
+from agent_runtime.file_store import (MINTED_ID, create_output_file_from_path, get_file_record, managed_path_record,
+                                      resolve_file_id, stored_file)
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,6 @@ class Job:
         self._ids: Dict[str, str] = {}                         # a path in the folder, and the file it stands for
         self._paths: Dict[str, str] = {}                       # a file's id, and what GDAL opens its copy by
         self._copies: Dict[Path, Tuple[Path, Tuple[int, int]]] = {}
-        self._named: Optional[Dict[str, Dict[str, Any]]] = None
 
     def __enter__(self) -> "Job":
         for folder in (self.folder, self.folder / "in", self.out, self.folder / "tmp"):
@@ -107,8 +106,8 @@ class Job:
         """``value``, with each of the caller's files that it names copied in and the copy's path in its place.
 
         A file is named by its id anywhere in a text (``file_x|layername=roads``, ``NETCDF:file_x:depth``), or
-        by its name in this conversation or its path in the store, alone or before a ``|``. Anything else is
-        passed on as it was written: the container holds nothing by another path."""
+        by its filename or its path in the store, alone or before a ``|``. Anything else is passed on as it was
+        written: the container holds nothing by another path."""
         if isinstance(value, Mapping):
             return {key: self.place(item) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
@@ -116,7 +115,8 @@ class Job:
         if not isinstance(value, str) or not value.strip():
             return value
         source, bar, layer = value.strip().partition("|")
-        record = self._record(source.strip())
+        # A name is looked up among all that is stored, and most texts here are fields, numbers and choices.
+        record = stored_file(source) if MINTED_ID.match(source) or re.search(r"[/\\]|\.[A-Za-z]\w*\s*$", source) else None
         if record is not None:
             return self._copy(record) + bar + layer
 
@@ -135,17 +135,6 @@ class Job:
             path = PurePosixPath(path.name)
         self.mkdir(self.out / path.parent)
         return str(path)
-
-    def _record(self, text: str) -> Optional[Dict[str, Any]]:
-        record = get_file_record(text)
-        if record is None and ("/" in text or os.path.isabs(text)):
-            with suppress(OSError, ValueError):                # a stored file that is not the caller's
-                record = managed_path_record(storage_root() / text)
-        if record is None and "/" not in text and "." in text:
-            if self._named is None:
-                self._named = conversation_files()
-            record = self._named.get(text)
-        return record
 
     def _copy(self, record: Mapping[str, Any]) -> str:
         file_id = str(record["file_id"])

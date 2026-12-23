@@ -28,7 +28,6 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
     monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path / "work"))
     monkeypatch.setenv("AGENT_PUBLIC_BASE_URL", "")
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     monkeypatch.delenv(live_kernels.BACKEND_ENV, raising=False)
     user = identity.set_user(identity.User(id="alice", role=4))
     session = file_store.set_session(SESSION)

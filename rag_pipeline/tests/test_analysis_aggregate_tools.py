@@ -28,6 +28,13 @@ def _call(tool_name: str, **kwargs):
     return json.loads(_tools()[tool_name].func(**kwargs))
 
 
+def _stored(path) -> str:
+    """The id of a stored copy of the file at ``path``: a tool opens stored files only (stage 372)."""
+    from agent_runtime.file_store import create_output_file_from_path
+
+    return create_output_file_from_path(path)["file_id"]
+
+
 def _read_output(file_id: str):
     from agent_runtime.file_store import resolve_file_id
     return gpd.read_file(resolve_file_id(file_id))
@@ -48,7 +55,7 @@ def areas(tmp_path):
         geometry=[box(-88.30, 40.05, -88.20, 40.15), box(-88.20, 40.05, -88.10, 40.15)],
         crs="EPSG:4326",
     ).to_file(path, driver="GeoJSON")
-    return str(path)
+    return _stored(path)
 
 
 @pytest.fixture()
@@ -62,7 +69,7 @@ def incidents(tmp_path):
                   Point(-88.15, 40.10), Point(-87.00, 41.00)],
         crs="EPSG:4326",
     ).to_file(path, driver="GeoJSON")
-    return str(path)
+    return _stored(path)
 
 
 # --- factory ---------------------------------------------------------------------
@@ -152,7 +159,7 @@ def test_count_points_in_areas_chains_without_clobbering_the_first_count(areas, 
     other = tmp_path / "other.geojson"
     gpd.GeoDataFrame({"v": [1]}, geometry=[Point(-88.15, 40.12)], crs="EPSG:4326").to_file(
         other, driver="GeoJSON")
-    second = _call("count_points_in_areas", points_file_id=str(other),
+    second = _call("count_points_in_areas", points_file_id=_stored(other),
                    areas_file_id=str(resolve_file_id(first["file_id"])))
     assert second["ok"] is True and second["count_column"] == "point_count_2"
     out = _read_output(second["file_id"])
@@ -186,7 +193,7 @@ def dense_points(tmp_path):
     pts = _cluster_of(20, -88.24, 40.11)
     gpd.GeoDataFrame({"val": list(range(20))}, geometry=pts, crs="EPSG:4326").to_file(
         path, driver="GeoJSON")
-    return str(path)
+    return _stored(path)
 
 
 @pytest.mark.parametrize("shape", ["hex", "square"])
@@ -238,7 +245,7 @@ def test_aggregate_to_grid_cells_tile_the_points_they_counted(tmp_path):
         path, driver="GeoJSON")
     source = gpd.read_file(path)
     for shape in ("hex", "square"):
-        res = _call("aggregate_to_grid", points_file_id=str(path), cell_km=0.8, shape=shape)
+        res = _call("aggregate_to_grid", points_file_id=_stored(path), cell_km=0.8, shape=shape)
         assert res["ok"] is True and res["points_binned"] == 500
         cells = _read_output(res["file_id"])
         assert cells["point_count"].sum() == 500
@@ -265,7 +272,7 @@ def schools(tmp_path):
         geometry=[Point(-88.00, 40.00), Point(-88.00, 40.90)],
         crs="EPSG:4326",
     ).to_file(path, driver="GeoJSON")
-    return str(path)
+    return _stored(path)
 
 
 @pytest.fixture()
@@ -273,7 +280,7 @@ def hospital(tmp_path):
     path = tmp_path / "hospital.geojson"
     gpd.GeoDataFrame({"hname": ["general"]}, geometry=[Point(-88.00, 40.00)],
                      crs="EPSG:4326").to_file(path, driver="GeoJSON")
-    return str(path)
+    return _stored(path)
 
 
 def test_nearest_distance_is_metres_not_degrees(schools, hospital):
@@ -317,7 +324,7 @@ def two_clusters(tmp_path):
     pts = _cluster_of(6, -88.30, 40.10, step=0.0003) + _cluster_of(6, -88.20, 40.10, step=0.0003)
     gpd.GeoDataFrame({"i": list(range(12))}, geometry=pts, crs="EPSG:4326").to_file(
         path, driver="GeoJSON")
-    return str(path)
+    return _stored(path)
 
 
 def test_cluster_points_uses_metric_eps(two_clusters):
@@ -394,7 +401,7 @@ def _dated_csv(tmp_path, column, values):
     path = tmp_path / f"{column}.csv"
     rows = [f"{v},{i},{41.90 + i / 100:.2f},{-87.66 - i / 100:.2f}" for i, v in enumerate(values)]
     path.write_text("\n".join([f"{column},value,Latitude,Longitude", *rows]) + "\n", encoding="utf-8")
-    return str(path)
+    return _stored(path)
 
 
 def _buckets(res, by):
@@ -446,13 +453,13 @@ def test_summary_statistics_period_gives_a_number_only_numeric_readings(tmp_path
         geometry=[Point(-88.28, 40.10), Point(-88.26, 40.11), Point(-88.24, 40.12)],
         crs="EPSG:4326",
     ).to_file(typed, driver="GeoJSON")
-    by_year = _call("summary_statistics", file_id=str(typed), column="value", by="year",
+    by_year = _call("summary_statistics", file_id=_stored(typed), column="value", by="year",
                     period="year", chart=False)
     assert _buckets(by_year, "year") == {"2019": 1, "2020": 2}
-    by_epoch = _call("summary_statistics", file_id=str(typed), column="value", by="epoch",
+    by_epoch = _call("summary_statistics", file_id=_stored(typed), column="value", by="epoch",
                      period="month", chart=False)
     assert _buckets(by_epoch, "epoch") == {"2026-01": 1, "2026-02": 2}
-    for ref in (str(typed), _dated_csv(tmp_path, "beat", ["1234", "1235", "1236"])):
+    for ref in (_stored(typed), _dated_csv(tmp_path, "beat", ["1234", "1235", "1236"])):
         codes = _call("summary_statistics", file_id=ref, column="value", by="beat",
                       period="year", chart=False)
         assert codes["ok"] is False and "could not be read as dates" in codes["error"], codes
@@ -489,7 +496,7 @@ def test_a_plain_csv_of_coordinates_is_aggregated_like_any_layer(tmp_path, areas
         "c,40.10,-88.15,2\n",
         encoding="utf-8",
     )
-    res = _call("count_points_in_areas", points_file_id=str(csv), areas_file_id=areas,
+    res = _call("count_points_in_areas", points_file_id=_stored(csv), areas_file_id=areas,
                 value_column="count", statistic="sum")
     assert res["ok"] is True, res
     out = _read_output(res["file_id"])
@@ -497,7 +504,7 @@ def test_a_plain_csv_of_coordinates_is_aggregated_like_any_layer(tmp_path, areas
     assert sums == {"west": 10, "east": 2}
     assert res["map_layer"]["style_by"] == "sum_count"
 
-    grid = _call("aggregate_to_grid", points_file_id=str(csv), cell_km=2.0)
+    grid = _call("aggregate_to_grid", points_file_id=_stored(csv), cell_km=2.0)
     assert grid["ok"] is True and grid["points_binned"] == 3
 
 
@@ -531,7 +538,7 @@ def grid(tmp_path):
         geometry=[box(0, 0, 1, 1), box(1, 0, 2, 1), box(0, 1, 1, 2), box(1, 1, 2, 2)],
         crs="EPSG:4326",
     ).to_file(path, driver="GeoJSON")
-    return str(path)
+    return _stored(path)
 
 
 def test_top_n_isolates_a_single_feature(grid):

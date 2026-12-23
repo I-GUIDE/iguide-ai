@@ -20,7 +20,6 @@ THREAD = "conv-select"
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
     monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path / "work"))
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     user = identity.set_user(identity.User(id="alice", role=4))
     yield tmp_path
     identity.reset_user(user)

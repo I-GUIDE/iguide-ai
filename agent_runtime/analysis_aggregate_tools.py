@@ -123,7 +123,7 @@ def _missing_column(role: str, requested: Any, gdf: Any, *, numeric: bool = True
 def _open_vector(ref: str, siblings: Optional[List[str]] = None,
                  attached: Optional[List[Dict[str, Any]]] = None,
                  layer: Optional[str] = None) -> Iterator[Any]:
-    """Yield a GeoDataFrame for an uploaded file_id or a path, cleaning up any staging dir.
+    """Yield a GeoDataFrame for a stored file, cleaning up any staging dir.
 
     ``_stage_vector_source`` is what makes an EXTRACTED shapefile (.shp uploaded apart from its
     .dbf/.shx) readable at all, so route every read through it rather than opening the path.

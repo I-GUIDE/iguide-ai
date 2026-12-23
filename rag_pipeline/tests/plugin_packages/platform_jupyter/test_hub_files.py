@@ -32,7 +32,6 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_URL", "http://127.0.0.1:8010")
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_USER", "alice")
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_TOKEN", "tok")
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     user = identity.set_user(identity.User(id="alice", role=4))
     session = file_store.set_session(SESSION)
     yield tmp_path

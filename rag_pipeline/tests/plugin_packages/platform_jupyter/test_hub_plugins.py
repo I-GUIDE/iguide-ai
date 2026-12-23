@@ -77,7 +77,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_USER", "alice")
     monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_TOKEN", "tok")
     monkeypatch.delenv("AGENT_PLATFORM_JUPYTER_AUTH", raising=False)
-    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     ex = LocalExecutor(tmp_path)
     monkeypatch.setattr(sp, "_executor", lambda: ex)
     return ex

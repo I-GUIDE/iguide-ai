@@ -4,8 +4,7 @@
 SOURCE. Two different files sharing a filename therefore emitted the same dest: the second copy
 overwrote the first, `available_as` went on advertising both, and the tool description steers
 the model straight at the colliding name — so the peer analysed the wrong dataset under the
-right name. When neither file had a file_id it was worse: one file in /work and the other
-unreachable under any name.
+right name.
 """
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ import agent_runtime.langchain_exec_tools as lex
 
 
 def _resolver(monkeypatch, mapping):
-    """Stub resolution so these test the NAMING, not the allowed-root policy."""
+    """Stub resolution so these test the NAMING, not the lookup in the store."""
     def _resolve(ref):
         return mapping[str(ref)]
     monkeypatch.setattr(lex, "_resolve_input_file", _resolve)
@@ -62,23 +61,6 @@ def test_a_lone_file_gets_both_of_its_names(monkeypatch):
     assert staged[0]["available_as"] == ["file_aaa", "data.csv"]
 
 
-def test_a_file_with_no_id_still_gets_a_reachable_name(monkeypatch):
-    """Two local paths sharing a basename: neither has a file_id, so the loser used to end up
-    with no name at all and was unreachable."""
-    _resolver(monkeypatch, {
-        "acs/data.csv": (Path("/local/acs/data.csv"), None),
-        "tiger/data.csv": (Path("/local/tiger/data.csv"), None),
-    })
-    staging, staged, errors, _ = lex._build_staging(["acs/data.csv", "tiger/data.csv"])
-    assert not errors
-    dests = [s["dest"] for s in staging]
-    assert len(dests) == 2 and len(set(dests)) == 2, dests
-    assert all(e["available_as"] for e in staged), "every input must be openable under some name"
-    # Last claimant owns the plain name; with no file_id the earlier one still needs a name.
-    assert staged[0]["available_as"] == ["data_2.csv"]
-    assert staged[1]["available_as"] == ["data.csv"]
-
-
 def test_the_same_source_twice_is_still_staged_once(monkeypatch):
     """The pre-existing source dedupe must survive: an id and its filename are one file."""
     _resolver(monkeypatch, {
@@ -87,14 +69,6 @@ def test_the_same_source_twice_is_still_staged_once(monkeypatch):
     })
     _staging, staged, _errors, _ = lex._build_staging(["file_aaa", "data.csv"])
     assert len(staged) == 1
-
-
-def test_free_dest_keeps_the_extension():
-    claimed = {"data.csv": "a"}
-    assert lex._free_dest("data.csv", claimed) == "data_2.csv"
-    assert lex._free_dest("data.csv", {"data.csv": "a", "data_2.csv": "b"}) == "data_3.csv"
-    assert lex._free_dest("noextension", {"noextension": "a"}) == "noextension_2"
-    assert lex._free_dest("archive.tar.gz", {"archive.tar.gz": "a"}) == "archive.tar_2.gz"
 
 
 # --- who owns a contested filename ---------------------------------------------------------
@@ -134,24 +108,6 @@ def test_the_older_file_is_never_left_unreachable(monkeypatch):
         assert entry["available_as"], f"{entry['ref']} has no name at all"
         for name in entry["available_as"]:
             assert name in dests
-
-
-def test_a_derived_name_does_not_steal_one_a_later_input_owns(monkeypatch):
-    """The fallback search used to consider only names already handed out, so it could land on
-    a filename a subsequent input actually has — and that input then lost its own name."""
-    _resolver(monkeypatch, {
-        "a/data.csv":   (Path("/A/data.csv"),   None),
-        "b/data.csv":   (Path("/B/data.csv"),   None),
-        "c/data_2.csv": (Path("/C/data_2.csv"), None),
-    })
-    staging, staged, errors, _ = lex._build_staging(["a/data.csv", "b/data.csv", "c/data_2.csv"])
-    assert not errors
-    dests = [s["dest"] for s in staging]
-    assert len(dests) == len(set(dests)), dests
-    # the input whose real name is data_2.csv keeps it
-    assert staged[2]["available_as"] == ["data_2.csv"]
-    # and the one that had to be renamed went past it
-    assert staged[0]["available_as"] == ["data_3.csv"]
 
 
 def test_three_files_sharing_one_filename_all_stay_reachable(monkeypatch):
