@@ -394,6 +394,47 @@ def layer_source_key_for(file_id: Any, read_path: Any, gdf: Any) -> Tuple[str, O
     return source_content_key(file_id, read_path), None
 
 
+# GDAL keeps every other thread of the server waiting until a file is written. That was 19 seconds for a buffer
+# around 100,000 polygons. So a large layer is written in parts of about this many numbers, coordinates and
+# attributes, and one part takes 0.2 seconds (stage 384).
+_NUMBERS_AT_ONCE = 200_000
+
+
+def write_geojson(frame: Any, path: Any) -> None:
+    """``frame.to_file(path, driver="GeoJSON")`` in parts, so that everybody else gets a turn in between.
+
+    The file is the same, except in a column that mixes times with other values. A part of it that holds only times
+    writes them as "2024-05-01T10:00:00", and one write has a space in the place of the T.
+    """
+    import numpy as np
+    import shapely
+
+    path = Path(path)
+    numbers = 4 + frame.shape[1] + 2 * shapely.get_num_coordinates(frame.geometry.values)       # of each row
+    starts = np.flatnonzero(np.diff(np.cumsum(numbers) // _NUMBERS_AT_ONCE, prepend=-1))
+    if len(starts) < 2 or not _write_in_parts(frame, [*starts, len(frame)], path):
+        frame.to_file(path, driver="GeoJSON")
+
+
+def _write_in_parts(frame: Any, bounds: List[int], path: Path) -> bool:
+    """Whether the parts could be joined. They cannot when GDAL lays a file out in another way than it does now."""
+    opening, ending = b'"features": [\n', b"\n]\n}\n"
+    piece = path.with_name(path.name + ".part")
+    try:
+        with open(path, "wb") as out:
+            for start, end in zip(bounds, bounds[1:]):
+                # Under the name of the whole layer, because the first lines of the file hold it.
+                frame.iloc[start:end].to_file(piece, driver="GeoJSON", layer=path.stem)
+                head, _, rows = piece.read_bytes().partition(opening)
+                if not rows.endswith(ending):
+                    return False
+                out.write((b",\n" if start else head + opening) + rows[:-len(ending)])
+            out.write(ending)
+        return True
+    finally:
+        piece.unlink(missing_ok=True)
+
+
 def read_vector(read_path: Any, layer: Optional[str] = None) -> Any:
     """Load any supported vector source as a GeoDataFrame.
 
@@ -704,7 +745,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
             fname = artifact_name(name, "geojson", source=str(read_path),
                                   default="vector")
             out = Path(tempfile.mkdtemp(prefix="vec_gj_")) / fname
-            gdf.to_file(out, driver="GeoJSON")
+            write_geojson(gdf, out)
             rec = create_output_file_from_path(out, filename=fname)
             return json.dumps({
                 "ok": True, "file_id": rec["file_id"], "filename": rec.get("filename"),
@@ -783,7 +824,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
             fname = artifact_name(name, suffix, source=str(lp), default="spatial_join")
             out = Path(tempfile.mkdtemp(prefix="vec_sj_")) / fname
             if as_geojson:
-                joined.to_crs("EPSG:4326").to_file(out, driver="GeoJSON")
+                write_geojson(joined.to_crs("EPSG:4326"), out)
             else:
                 joined.to_parquet(out)
             rec = create_output_file_from_path(out, filename=fname)
@@ -1124,7 +1165,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
                 gdf = gdf.sample(ceiling, random_state=0)
             fname = artifact_name(name, "geojson", source=str(read_path), default=f"{mode}_layer")
             out = Path(tempfile.mkdtemp(prefix="map_layer_")) / fname
-            gdf.to_file(out, driver="GeoJSON")
+            write_geojson(gdf, out)
             # GDAL nulls a NaN scalar but copies a list property through as raw JSON, NaN and
             # all, and JSON.parse in the browser throws on it (r59's route, 2026-10-17). The
             # download route makes every served .geojson strict anyway; this keeps the STORED

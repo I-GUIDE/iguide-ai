@@ -39,6 +39,7 @@ from agent_runtime.langchain_geo_tools import (
     artifact_name,
     read_vector,
     source_content_key,
+    write_geojson,
 )
 from agent_runtime.map_layers import content_key
 from agent_runtime.tool_args import accept_null_defaults
@@ -369,7 +370,7 @@ def _finish(gdf: Any, *, name: Optional[str], default: str, render: str = "auto"
             # FeatureCollection still gives the user a downloadable, valid answer.
             out.write_text(json.dumps({"type": "FeatureCollection", "features": []}), encoding="utf-8")
         else:
-            gdf.to_file(out, driver="GeoJSON")
+            write_geojson(gdf, out)
         rec = create_output_file_from_path(out, filename=fname, content_key=key)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **7942 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8010 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -766,6 +766,11 @@ of them (`_pairs_within`), and raise `TooLarge` with the way on: its hint reache
 `_fail`. A library call that can hold much or run for minutes goes into a process of its own through
 `fork_safe.run_watched`, which ends it with the turn, as `regionalize` does. A thread cannot be
 ended.
+
+**A tool writes a layer with `write_geojson`, never with `to_file`** (stage 384). GDAL lets no other
+thread run until it has written a file, so the function writes a large layer in parts, in
+`langchain_geo_tools.py`. `test_large_layers_are_written_in_parts.py` finds a tool that does not use
+it.
 
 A raster reaches the map as an actual layer, not only as a static picture: `add_raster_layer`
 reads its bounds from the file itself rather than from a caller-restated box, specifically

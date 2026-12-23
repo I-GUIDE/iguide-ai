@@ -1795,7 +1795,7 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
             _stage = None  # type: ignore
 
         try:
-            from agent_runtime.langchain_geo_tools import _stage_vector_source, _index_attached
+            from agent_runtime.langchain_geo_tools import _stage_vector_source, _index_attached, write_geojson
 
             attached = _index_attached(default_input_file_ids)
             read_path, tmp = _stage_vector_source(file_id, sibling_file_ids, attached)
@@ -1907,7 +1907,7 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
                 sub["look_alike_group"] = [f"group {grouped[ids[i]]['group']}" for i in keep]
                 gj = Path(tempfile.mkdtemp(prefix="rsembed_zonal_")) / artifact_name(
                     name, "geojson", default=f"{model}_zone_groups")
-                sub.to_file(gj, driver="GeoJSON")
+                write_geojson(sub, gj)
                 rec = create_output_file_from_path(
                     gj, filename=gj.name,
                     content_key=content_key("zonegroups", polygons_key, **zone_content))

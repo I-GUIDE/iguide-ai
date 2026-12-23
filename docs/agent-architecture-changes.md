@@ -407,6 +407,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 381 | [The tiles of an embedding sweep are counted before it starts, and a large sweep is the user's to approve](#stage-381) | 2026-12-23 | `embed_zones` has no cap, since what a cap leaves out does not show on the map. A county's 48 tracts need 1,140 tiles, each a request to the imagery provider. The tiles are now counted as the service plans them: above 300 the user is asked, above 3,000 the sweep is refused, and one that ran out of its 15 minutes is not started again for half an hour |
 | 382 | [Every tool call has a time limit, and Stop ends the wait for any tool](#stage-382) | 2026-12-23 | No built-in tool declared a limit, so a service that did not answer held the turn, and Stop only freed the page. A call now ends after 300 s unless its tool keeps a limit of its own, Stop ends the turn within about 3 s, a notebook cell or a hub command is interrupted, and what a call left behind returns later is dropped. A command shows how long each tool's calls take |
 | 383 | [The statistics of a large layer cannot use up the agent's memory](#stage-383) | 2026-12-23 | A regression on 6,000 polygons took 1.8 GB and regions of 20,000 took 4.7 GB, in the one process that answers everybody. A large regression is now fitted with sparse matrices, regions are made in a process of their own that Stop ends, pairs of neighbours are counted before they are held, and 100,000 areas take about 0.6 GB in each of these tools |
+| 384 | [Writing a large layer holds nobody else up](#stage-384) | 2026-12-23 | While a tool wrote a buffer around 100,000 polygons, every other answer of the one server process stood still for 19 seconds. A large layer is now written in parts, and the longest wait is 0.9 seconds. The file is the same byte for byte, and writing it takes no longer |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32359,3 +32360,38 @@ with maximum likelihood. The regression in a process of its own: it would protec
 99,999 simulations. The last one found a mistake in the first version: esda's local I has a factor of (n - 1) / n that its exact moments do not have, so on 25 areas the z-scores
 were 4 % too small. The process that makes the regions is ended by a Stop, by its limit and by a call that was given up on. 49 deliberate mistakes were all noticed. The full
 suite passes (8,111 tests).
+
+## Stage 384 — Writing a large layer holds nobody else up {#stage-384}
+
+**Why.** GDAL lets no other thread of the process run until a GeoJSON file is written, and one process answers everybody. While `buffer_layer` wrote its result for 100,000
+polygons, every other answer and the health check stood still for 19 seconds.
+
+**What.** `write_geojson` in `langchain_geo_tools.py` writes a large layer in parts of 200,000 numbers, which are the coordinates and the attributes. It makes the same call to
+GDAL for each part and joins the parts in one file. A part takes about 0.2 seconds, and everybody else gets a turn between two parts. The file is the same byte for byte, and
+writing all of it takes no longer. The eight places where a tool writes a layer use this function, and a test finds a new one that does not.
+
+| Tool, with 100,000 polygons | Longest wait before | Now |
+|---|---|---|
+| `buffer_layer` | 19.4 s | 0.9 s |
+| `intersect_layers` | 12.2 s | 0.8 s |
+| `vector_to_geojson` | 4.1 s | 0.9 s |
+| `dissolve_layer` | 4.0 s | 0.8 s |
+| `count_points_in_areas` | 3.7 s | 0.8 s |
+| `nearest_distance` | 3.3 s | 1.0 s |
+| `add_map_layer` | 3.2 s | 0.9 s |
+| `compare_periods` | 3.1 s | 1.1 s |
+| `clip_layer` | 2.9 s | 0.9 s |
+
+**What it leaves.** What remains is the reading of the file, which holds everybody up for about 0.8 seconds for each 50 MB of GeoJSON. Reading with Arrow takes that down to 0.08
+seconds. But it gives other types for the dates in a GeoJSON and for a column without any value, and text in a shapefile that is not UTF-8 fails only later, when a tool uses the
+column. So it would need a careful change of its own, which is worth it once people work with files of several hundred MB.
+
+In one case the file is not the same. In a column that mixes times with other values, a part that holds only times writes them as "2024-05-01T10:00:00", where one write has a
+space in the place of the T.
+
+**Ways not taken.** Writing with Arrow held everybody up just as long, and its file was another one. A GeoPackage of the same layer is written in 0.3 seconds, but the page reads
+GeoJSON. Rounding the coordinates makes the file smaller, but other tools go on with that file, and their results would change.
+
+**Tests.** `test_large_layers_are_written_in_parts.py` (68) compares the file with the one that a single write makes, for four kinds of geometry, five sets of columns and three
+coordinate systems. Missing and empty geometries, time zones, lists and quotes in a text are among them. Another test measures that a thread waits less than before while a layer
+is written. 21 deliberate mistakes were all noticed. The full suite passes (8,179 tests).

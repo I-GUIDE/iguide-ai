@@ -891,7 +891,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
 
             from agent_runtime.file_store import create_output_file_from_path, file_content_key
             from agent_runtime.langchain_geo_tools import (_index_attached, _stage_vector_source,
-                                                           artifact_name, source_content_key)
+                                                           artifact_name, source_content_key, write_geojson)
 
             attached = _index_attached(default_input_file_ids)
             poly_path, tmp = _stage_vector_source(polygons_file_id, sibling_file_ids, attached)
@@ -986,7 +986,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                      "prefix": prefix, "band": int(band), "all_touched": bool(all_touched)}
             out_dir = Path(tempfile.mkdtemp(prefix="zonal_"))
             gj = out_dir / artifact_name(name, "geojson", default=f"{prefix}_by_zone")
-            gdf.to_file(gj, driver="GeoJSON")
+            write_geojson(gdf, gj)
             # Recorded, because fit_zone_model reads this layer as its polygons.
             rec = create_output_file_from_path(
                 gj, filename=gj.name, content_key=content_key("zonal", polygons_key, **zonal))

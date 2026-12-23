@@ -38,6 +38,7 @@ from agent_runtime.langchain_geo_tools import (
     artifact_name,
     input_content_key,
     read_vector,
+    write_geojson,
 )
 from agent_runtime.map_layers import content_key
 from agent_runtime.tool_args import accept_null_defaults
@@ -315,7 +316,7 @@ def _write_geojson(gdf: Any, name: Optional[str], source: str, default: str,
     tmpdir = Path(tempfile.mkdtemp(prefix="agg_gj_"))
     try:
         out = tmpdir / fname
-        gdf.to_file(out, driver="GeoJSON")
+        write_geojson(gdf, out)
         return create_output_file_from_path(out, filename=fname, content_key=key)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
