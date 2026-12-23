@@ -10,7 +10,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 from flask import Flask, Response, jsonify, request, send_file, stream_with_context
 from flask_cors import CORS
-from flasgger import Swagger
+from flasgger import NO_SANITIZER, Swagger
 
 from rag_pipeline.agent_file_store import (may_read as file_store_may_read,
                                            require_file_record, reset_session as reset_file_store_session,
@@ -32,7 +32,7 @@ from gateway.request_contract import (DEMO_MODEL_DEFAULT, DEMO_PROVIDER_DEFAULT,
                                       PERSISTENT_MEMORY_ENV, _assert_chat_memory_owner,
                                       _client_may_choose_the_model, _coalesce, _cors_origins, cors_allowed_origins,
                                       _daily_limit_refusal, _demo_mode, _demo_model,
-                                      _normalize_agent_chat_request,
+                                      _chat_request_body, _normalize_agent_chat_request,
                                       _parse_enabled_search_methods, _parse_mcp_modules,
                                       _persistent_memory_allowed, _sse_event)
 from gateway.signin import (_extract_presented_api_key, _extract_user_token,  # noqa: F401
@@ -65,7 +65,23 @@ logger = logging.getLogger(__name__)
 # so their pages may send their JWT (cookie or Authorization) and X-API-KEY.
 CORS(app, origins=cors_allowed_origins(), supports_credentials=True)
 
-swagger = Swagger(app)
+# The page at /apidocs/. A route describes itself in its docstring, as Markdown; without NO_SANITIZER flasgger
+# makes <br/> of the line breaks, and lists and paragraphs come apart. test_apidocs_spec.py holds what is said
+# of the chat routes to what they do.
+swagger = Swagger(app, sanitizer=NO_SANITIZER, template={
+    "tags": [{"name": "Agent Chat"}, {"name": "Agent Files"}],          # these first, then the others
+    "info": {"title": "I-GUIDE agent", "version": "1", "description": """
+An agent that answers questions with the I-GUIDE catalogue, the web, and its own analysis of geospatial data. Most
+clients need only `POST /agent/chat/stream` and the routes for files.
+
+**Who may call.** Where people sign in with I-GUIDE, send their access token, as the platform's cookie or as
+`Authorization: Bearer <token>`. A program that calls for itself sends this deployment's key as `X-API-KEY`, where there
+is one. A caller who is refused gets a 401 or a 403 with a `reason`, for instance `token_expired`: get a new token and
+ask again. `GET /agent/whoami` says who the server takes a caller for.
+
+**What is not here.** The routes for tools and skills, rules, moderation, the compute environment and admin mode serve
+this project's own page and may change with it.
+"""}})
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +206,6 @@ def _format_agent_chat_result(payload: dict) -> dict:
         "artifacts": payload.get("artifacts") or {},
         "agent_result": payload.get("agent_result") or {},
         "fileIds": payload.get("fileIds") or payload.get("file_ids") or [],
-        "filePaths": payload.get("filePaths") or payload.get("file_paths") or [],
         "skillPaths": payload.get("skillPaths") or payload.get("skill_roots") or [],
         "availableSkills": payload.get("availableSkills") or payload.get("available_skills") or [],
         "opengeodata_results": payload.get("opengeodata_results") or [],
@@ -1327,7 +1342,8 @@ def agent_example(example_id):
           The example (GET, PUT), or `{deleted: true, id}`. PUT takes the same body as a create,
           plus `keepFiles` in the definition: the names of the current files to keep (omitted
           keeps them all). New uploads are added, replacing a kept file of the same name. An edit
-          by an owner who is not an admin takes a published example back to unpublished.
+          is a new version: of a published example, others go on seeing the version that a
+          moderator approved until they approve another.
       404:
         description: No such example, or not one this caller may see or change.
     """
@@ -1358,11 +1374,12 @@ def agent_example(example_id):
 @app.route('/agent/examples/<example_id>/files/<name>', methods=['GET'])
 def agent_example_file(example_id, name):
     """
-    One data file of an example the caller can see, as an attachment; `version` names an earlier version.
+    Download one data file of an example that the caller can see.
 
-    The map UI fetches these and uploads them into the runner's own conversation through
-    `/agent/files/upload`, exactly as it does a built-in example's static files, so the agent's
-    file store and its owner scoping are not involved here at all.
+    `version` names an earlier version. The map UI fetches these and uploads them into the
+    runner's own conversation through `/agent/files/upload`, exactly as it does a built-in
+    example's static files, so the agent's file store and its owner scoping are not involved here
+    at all.
     ---
     tags:
       - agent
@@ -1426,7 +1443,9 @@ def agent_example_share(example_id):
 @app.route('/agent/examples/open', methods=['POST'])
 def agent_example_open():
     """
-    Open a share link: `{token}` in the body (kept out of the path, so out of access logs).
+    Open a share link.
+
+    The body is `{token}`. It is kept out of the path, and so out of access logs.
     ---
     tags:
       - agent
@@ -1479,8 +1498,10 @@ def agent_example_forget(example_id):
 @app.route('/agent/examples/<example_id>/copy', methods=['POST'])
 def agent_example_copy(example_id):
     """
-    Copy an example the caller can see into their own examples (private, files included). `version` names
-    another one than they are shown: a moderator copies the version they decide about, to run it.
+    Copy an example that the caller can see into their own, private and with its files.
+
+    `version` names another version than the one they are shown: a moderator copies the one they decide
+    about, to run it.
     ---
     tags:
       - agent
@@ -1648,9 +1669,12 @@ def agent_plugins():
         description: >-
           Read-only. One row per plugin, loaded or not: `state` is `on`, `off` (loaded, but its
           gate is closed or a setting it needs is missing here; `note` says which) or `disabled`
-          (left out by AGENT_PLUGINS_DISABLED). `when` says on which turns an `on` plugin binds,
-          `tools` are the tool names it binds, and `loops` the agents it binds to. Nothing here
-          changes what is loaded: that takes the setting and a restart.
+          (the deployment's profile or AGENT_PLUGINS_DISABLED leaves it out). `when` says on which
+          turns an `on` plugin binds, `tools` are the tool names it binds, and `loops` the agents it
+          binds to. `events` are those that it sends on a turn's stream, and `request_fields` the
+          fields of a chat request that it reads. With `?brief=1` only the ids and whether each is
+          loaded, which is quick. Nothing here changes what is loaded: that takes the setting and a
+          restart.
         schema:
           type: object
           properties:
@@ -1687,8 +1711,8 @@ def agent_models():
     responses:
       200:
         description: >-
-          Selectable models. `default` is what a request with no `model`/`provider` uses —
-          OpenAI gpt-4o in this deployment. AnvilGPT's list is fetched live from its own
+          Selectable models. `default` is what a request with no `model`/`provider` uses.
+          AnvilGPT's list is fetched live from its own
           /api/models, so an id it no longer serves is never offered; `stale: true` on a
           provider means that fetch failed and known ids are being shown instead. AnvilGPT
           models that cannot make a structured tool call are left out of `models` and listed
@@ -1859,9 +1883,10 @@ _STRICT_GEOJSON_MAX_BYTES = 64 * 1024 * 1024
 
 @app.route('/agent/files/<file_id>/download', methods=['GET'])
 def download_agent_file(file_id):
-    """
-    Download an uploaded (or generated) file by file_id.
+    """Download one file of the caller's, uploaded or made by the agent.
 
+    This is where a `download_url` leads. Where people sign in, a file is its owner's alone. Pictures
+    come so that a page can show them, everything else as an attachment.
     ---
     tags:
       - Agent Files
@@ -1872,14 +1897,15 @@ def download_agent_file(file_id):
         name: file_id
         type: string
         required: true
-        description: File identifier returned by `/agent/files/upload` or `write_output_file`.
+      - in: query
+        name: download
+        type: string
+        description: With `1`, a picture comes as an attachment too.
     responses:
       200:
-        description: File bytes.
+        description: The file.
       404:
-        description: Unknown file_id.
-      500:
-        description: Internal server error.
+        description: No such file, or not one of the caller's.
     """
     try:
         # Identity matters here as much as on /agent/chat, and for a while it was missing: this
@@ -2099,494 +2125,44 @@ responses:
 
 @app.route('/agent/chat', methods=['POST'])
 def agent_chat():
-    """
-    Non-streaming agent chat — the single-response variant of `POST /agent/chat/stream`, which
-    is **the primary agent chat endpoint**. It accepts the SAME request body, fields, and
-    defaults (see `/agent/chat/stream` for the full field list, the minimum request, and the
-    file-upload flow); camelCase or snake_case are both accepted (camelCase wins) and only
-    `userQuery` is required. Instead of an SSE stream, this returns the final result as one JSON
-    response. The streaming-only `agentDev` field does not apply here.
+    """Run one turn of the agent and answer when it is done.
 
+    This takes the same request as `POST /agent/chat/stream`, where its fields are explained, and
+    answers with what that stream's `result` event carries. `turnKey` and `agentDev` belong to the
+    stream and are not read here. A turn can take minutes, so use the stream where something on the way
+    closes a connection that says nothing.
     ---
     tags:
       - Agent Chat
-    consumes:
-      - application/json
-    produces:
-      - application/json
     parameters:
       - in: header
         name: X-API-KEY
         type: string
-        required: false
-        description: API key for agent chat endpoints when env var AGENT_CHAT_API_KEY is configured. The Authorization header with a Bearer token is also accepted.
+        description: This deployment's key, where it has one and the caller is not signed in.
       - in: body
         name: body
         required: true
-        description: Agent chat request. CamelCase frontend fields and snake_case backend aliases are both accepted; when both are present, the camelCase value is used.
         schema:
-          type: object
-          required:
-            - userQuery
-          properties:
-            userQuery:
-              type: string
-              description: Natural-language user prompt. Required unless the snake_case alias `user_input` is supplied.
-              example: Inspect the uploaded Chicago crime CSV and summarize trends by primary type.
-            user_input:
-              type: string
-              description: Snake_case alias for `userQuery`.
-              example: Inspect the uploaded Chicago crime CSV and summarize trends by primary type.
-            memoryId:
-              type: string
-              nullable: true
-              description: Persistent memory id. If omitted and `usePersistentMemory` is true, a new memory record is created. Also used as the thread id when `threadId` is omitted.
-              example: agent-memory-chicago-001
-            memory_id:
-              type: string
-              nullable: true
-              description: Snake_case alias for `memoryId`.
-              example: agent-memory-chicago-001
-            threadId:
-              type: string
-              nullable: true
-              description: LangGraph/checkpointer thread id for agent execution. If omitted, `memoryId` is used.
-              example: agent-thread-chicago-001
-            thread_id:
-              type: string
-              nullable: true
-              description: Snake_case alias for `threadId`.
-              example: agent-thread-chicago-001
-            conversationName:
-              type: string
-              nullable: true
-              description: Friendly name used when the endpoint creates a new persistent memory.
-              example: Chicago crime analysis
-            conversation_name:
-              type: string
-              nullable: true
-              description: Snake_case alias for `conversationName`.
-              example: Chicago crime analysis
-            recentK:
-              type: integer
-              nullable: true
-              description: Number of recent memory turns to include in chat history. Use 0 to ignore history for this turn.
-              default: null
-              example: 8
-            recent_k:
-              type: integer
-              nullable: true
-              description: Snake_case alias for `recentK`.
-              example: 8
-            toolStrategy:
-              type: string
-              enum:
-                - granular
-                - full_pipeline
-              default: granular
-              description: Agent tool mode. `granular` exposes individual keyword, semantic, Neo4j, spatial, OpenGeoData, QGIS, file, and skill tools. `full_pipeline` exposes the compatibility RAG pipeline tool.
-              example: granular
-            tool_strategy:
-              type: string
-              enum:
-                - granular
-                - full_pipeline
-              description: Snake_case alias for `toolStrategy`.
-              example: granular
-            includeMcpTools:
-              type: boolean
-              nullable: true
-              description: Include MCP-backed tools (spatial/data analysis) in the agent toolset. Omit to use the server default from AGENT_INCLUDE_MCP_TOOLS (ON); send false to disable for this request.
-              example: true
-            include_mcp_tools:
-              type: boolean
-              description: Snake_case alias for `includeMcpTools`.
-              example: false
-            mcpModules:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: MCP module allowlist. May be an array of module names or a comma-separated string.
-              example: ["search_tools", "data_tools"]
-            mcp_modules:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `mcpModules`.
-              example: ["search_tools", "data_tools"]
-            enabledSearchMethods:
-              type: array
-              items:
-                type: string
-                enum:
-                  - keyword_search
-                  - semantic_search
-                  - neo4j_search
-                  - neo4j_get_element_by_id
-                  - neo4j_explore_related_nodes
-                  - spatial_search
-                  - opengeodata_search
-                  - web_search
-                  - web_fetch
-                  - agent_kb_search
-                  - get_kb_block
-              nullable: true
-              description: >-
-                Optional retrieval tool allowlist used with the granular strategy. May be an array or a comma-separated string. Omit it (or send an empty list) to use ALL methods. Names are case-insensitive and common short forms are accepted (`keyword`, `semantic`, `neo4j`, `spatial`, `opengeodata`, `web`, `webfetch`); an UNRECOGNIZED name is rejected with HTTP 400 rather than silently disabling retrieval. When `neo4j_search` is enabled, the companion Neo4j id and related-node tools are also available.
-              example: ["keyword_search", "semantic_search", "opengeodata_search"]
-            enabled_search_methods:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `enabledSearchMethods`.
-              example: ["keyword_search", "semantic_search"]
-            usePersistentMemory:
-              type: boolean
-              default: true
-              description: Whether to load and update persistent conversation memory.
-              example: true
-            use_persistent_memory:
-              type: boolean
-              description: Snake_case alias for `usePersistentMemory`.
-              example: true
-            smartToolRouting:
-              type: boolean
-              default: true
-              description: Whether the orchestration layer should classify intent and restrict allowed tools before invoking the agent.
-              example: true
-            smart_tool_routing:
-              type: boolean
-              description: Snake_case alias for `smartToolRouting`.
-              example: true
-            forcedIntent:
-              type: string
-              nullable: true
-              description: Optional override for the routing intent classifier. Use only for debugging or deterministic tests.
-              example: search
-            forced_intent:
-              type: string
-              nullable: true
-              description: Snake_case alias for `forcedIntent`.
-              example: search
-            filePaths:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Local filesystem paths to expose to the agent through file tools. Prefer `fileIds` for files uploaded through `/agent/files/upload`.
-              example: ["./data/Crimes_-_2026_20260406.csv"]
-            file_paths:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `filePaths`.
-              example: ["./data/Crimes_-_2026_20260406.csv"]
-            fileIds:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Managed file ids returned by `/agent/files/upload` or by agent-generated output tools such as `write_output_file`.
-              example: ["file_0123456789ab"]
-            file_ids:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `fileIds`.
-              example: ["file_0123456789ab"]
-            skillPaths:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Directories searched for agent skills. Also accepted as `skillRoots` or `skill_roots`.
-              example: ["./skills"]
-            skill_paths:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `skillPaths`.
-              example: ["./skills"]
-            skillRoots:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Alternate camelCase name for skill search roots.
-              example: ["./skills"]
-            verbose:
-              type: boolean
-              default: false
-              description: Enables verbose LangChain/agent execution logging.
-              example: false
-            codeExec:
-              type: boolean
-              nullable: true
-              description: Enable the sandboxed `execute_code` tool. Omit to use the server default from AGENT_CODE_EXEC (ON); send false to disable for this request.
-              example: true
-            code_exec:
-              type: boolean
-              nullable: true
-              description: Snake_case alias for `codeExec`.
-          example:
-            userQuery: Inspect the uploaded Chicago crime CSV and summarize trends by primary type.
-            memoryId: agent-memory-chicago-001
-            threadId: agent-thread-chicago-001
-            conversationName: Chicago crime analysis
-            recentK: 6
-            toolStrategy: granular
-            enabledSearchMethods: ["keyword_search", "semantic_search", "opengeodata_search"]
-            usePersistentMemory: true
-            smartToolRouting: true
-            forcedIntent: search
-            fileIds: ["file_0123456789ab"]
-            skillPaths: ["./skills"]
-            verbose: false
+          $ref: '#/definitions/AgentChatRequest'
     responses:
       200:
-        description: Agent chat response payload.
+        description: The turn is done.
         schema:
-          type: object
-          properties:
-            answer:
-              type: string
-              description: Final answer extracted from the agent result.
-              example: The uploaded CSV contains reported Chicago crime incidents. Theft, battery, and criminal damage are the most frequent primary types in this sample.
-            message_id:
-              type: string
-              description: UUID for the persisted chat turn.
-              example: 9dc05b2c-4d1b-46f8-b640-ef1f490f0b62
-            elements:
-              type: array
-              description: Legacy UI evidence elements. Agent chat currently returns an empty list unless upstream payloads provide elements.
-              items:
-                type: object
-              example: []
-            count:
-              type: integer
-              description: Count of returned `elements`.
-              example: 0
-            retrievalSteps:
-              type: array
-              description: Legacy retrieval-step trace. Agent chat currently returns an empty list unless upstream payloads provide retrieval steps.
-              items:
-                type: object
-              example: []
-            reactHistory:
-              type: array
-              description: Legacy ReAct history. Agent chat currently returns an empty list unless upstream payloads provide ReAct history.
-              items:
-                type: object
-              example: []
-            memoryId:
-              type: string
-              nullable: true
-              description: Effective persistent memory id used for the turn.
-              example: agent-memory-chicago-001
-            threadId:
-              type: string
-              nullable: true
-              description: Effective agent execution thread id.
-              example: agent-thread-chicago-001
-            routeTrace:
-              type: object
-              description: Summary of the route and tool calls selected by the orchestration agent.
-              properties:
-                query:
-                  type: string
-                  example: Inspect the uploaded Chicago crime CSV and summarize trends by primary type.
-                route:
-                  type: string
-                  example: search_then_analysis
-                available_agents:
-                  type: array
-                  items:
-                    type: string
-                  example: ["answer_from_memory", "search_agent_evidence", "analysis_agent_answer"]
-                called_tools:
-                  type: array
-                  items:
-                    type: string
-                  example: ["search_agent_evidence", "analysis_agent_answer"]
-                analysis_called_tools:
-                  type: array
-                  items:
-                    type: string
-                  example: ["read_uploaded_file"]
-                selected_skills:
-                  type: array
-                  items:
-                    type: string
-                  example: ["chicago-crime-analysis"]
-                chat_history_available:
-                  type: boolean
-                  example: true
-            artifacts:
-              type: object
-              description: Reserved object for generated artifacts when supplied by upstream agent payloads.
-              example: {}
-            opengeodata_results:
-              type: array
-              description: >-
-                Structured OpenGeoData hits (from `opengeodata_search`) surfaced alongside the
-                markdown answer, projected from the run's evidence. Empty when the run used no
-                external OpenGeoData. Each item carries title, url (landing page), source/provider,
-                and — when available — bbox, datetime, license, links.
-              items:
-                type: object
-                properties:
-                  doc_id: { type: string, example: cmr-1 }
-                  title: { type: string, example: US Army Corps National Inventory of Dams }
-                  url: { type: string, example: "https://doi.org/10.5066/F7833R62" }
-                  source: { type: string, example: opengeodata }
-                  provider: { type: string, example: Data.gov }
-                  bbox:
-                    type: array
-                    items: { type: number }
-                    example: [-91.5, 37.0, -87.5, 42.5]
-              example: []
-            agent_result:
-              type: object
-              description: JSON-safe raw agent execution result, including orchestration result, route trace, final answer, thread id, and available skills.
-              properties:
-                final_answer:
-                  type: string
-                  example: The uploaded CSV contains reported Chicago crime incidents.
-                thread_id:
-                  type: string
-                  example: agent-thread-chicago-001
-                route_trace:
-                  type: object
-                available_skills:
-                  type: array
-                  items:
-                    type: object
-                orchestration_result:
-                  type: object
-            fileIds:
-              type: array
-              description: Normalized managed file ids made available to the agent.
-              items:
-                type: string
-              example: ["file_0123456789ab"]
-            filePaths:
-              type: array
-              description: Normalized local file paths made available to the agent.
-              items:
-                type: string
-              example: []
-            skillPaths:
-              type: array
-              description: Normalized skill root directories used for skill discovery.
-              items:
-                type: string
-              example: ["skills"]
-            availableSkills:
-              type: array
-              description: Skills discovered from `skillPaths`.
-              items:
-                type: object
-                properties:
-                  name:
-                    type: string
-                    example: chicago-crime-analysis
-                  description:
-                    type: string
-                    example: Analyze Chicago crime datasets.
-                  path:
-                    type: string
-                    example: skills/chicago-crime-analysis
-                  allowed_tools:
-                    type: array
-                    items:
-                      type: string
-                    example: ["keyword_search", "semantic_search"]
-                  tags:
-                    type: array
-                    items:
-                      type: string
-                    example: ["crime", "chicago"]
-            warning:
-              type: string
-              description: Optional warning, commonly persistent-memory load or update failures.
-              example: "persistent_memory_unavailable: connection refused"
-        examples:
-          application/json:
-            answer: The uploaded CSV contains reported Chicago crime incidents. Theft, battery, and criminal damage are the most frequent primary types in this sample.
-            message_id: 9dc05b2c-4d1b-46f8-b640-ef1f490f0b62
-            elements: []
-            count: 0
-            retrievalSteps: []
-            reactHistory: []
-            memoryId: agent-memory-chicago-001
-            threadId: agent-thread-chicago-001
-            routeTrace:
-              query: Inspect the uploaded Chicago crime CSV and summarize trends by primary type.
-              route: search_then_analysis
-              available_agents: ["answer_from_memory", "search_agent_evidence", "analysis_agent_answer"]
-              called_tools: ["search_agent_evidence", "analysis_agent_answer"]
-              analysis_called_tools: ["read_uploaded_file"]
-              selected_skills: ["chicago-crime-analysis"]
-              chat_history_available: true
-            artifacts: {}
-            agent_result:
-              final_answer: The uploaded CSV contains reported Chicago crime incidents.
-              thread_id: agent-thread-chicago-001
-              route_trace:
-                route: search_then_analysis
-              available_skills:
-                - name: chicago-crime-analysis
-                  description: Analyze Chicago crime datasets.
-                  path: skills/chicago-crime-analysis
-                  allowed_tools: ["keyword_search", "semantic_search"]
-                  tags: ["crime", "chicago"]
-              orchestration_result:
-                messages: []
-            fileIds: ["file_0123456789ab"]
-            filePaths: []
-            skillPaths: ["skills"]
-            availableSkills:
-              - name: chicago-crime-analysis
-                description: Analyze Chicago crime datasets.
-                path: skills/chicago-crime-analysis
-                allowed_tools: ["keyword_search", "semantic_search"]
-                tags: ["crime", "chicago"]
+          $ref: '#/definitions/AgentChatResult'
       400:
-        description: Validation error (e.g., missing userQuery).
-        schema:
-          type: object
-          properties:
-            error:
-              type: string
-              example: Missing userQuery in request body.
+        description: >-
+          The body is not a JSON object, has no `userQuery`, or has a field that cannot be read. `error`
+          says which.
+      401:
+        description: The sign-in has expired (`reason` is `token_expired`). Get a new token and ask again.
       403:
-        description: Forbidden - invalid or missing API key when AGENT_CHAT_API_KEY is configured.
-        schema:
-          type: object
-          properties:
-            error:
-              type: string
-              example: "Forbidden: invalid API key."
+        description: Not signed in, not allowed, or a wrong key. `reason` or `error` says which.
+      404:
+        description: The caller has no conversation with this `memoryId` (`not_your_conversation`).
+      429:
+        description: The caller's use for today is spent (`daily_limit`). `resets_at` says when the next day begins.
       500:
-        description: Internal server error.
-        schema:
-          type: object
-          properties:
-            error:
-              type: string
-              example: "Internal server error: agent execution failed"
-            diagnostics:
-              type: object
-              description: Optional structured agent diagnostics.
-            diagnosticText:
-              type: string
-              description: Optional readable diagnostic trace.
+        description: The turn failed. `error` says how, sometimes with `diagnostics`.
     """
     try:
         # Identity first: it can satisfy the credential check on its own, and running the key
@@ -2604,7 +2180,7 @@ def agent_chat():
             logger.error("Agent chat API key misconfigured: %s", exc)
             return jsonify({"error": "Server misconfiguration: API key not set"}), 500
 
-        data = request.get_json() or {}
+        data = _chat_request_body()
         normalized = _normalize_agent_chat_request(data)
         user_query = normalized["user_query"]
         if not user_query:
@@ -2654,7 +2230,6 @@ def agent_chat():
                                        and deployment_mode.persistent_memory_allowed()),
                 smart_tool_routing=bool(normalized.get("smart_tool_routing", True)),
                 forced_intent=normalized.get("forced_intent"),
-                file_paths=normalized.get("file_paths"),
                 file_ids=normalized.get("file_ids"),
                 skill_roots=normalized.get("skill_roots"),
                 verbose=bool(normalized.get("verbose", False)),
@@ -2691,24 +2266,23 @@ def agent_chat():
 
 @app.route('/agent/chat/cancel', methods=['POST'])
 def agent_chat_cancel():
-    """
-    Stop a running streamed turn on the server.
+    """Stop a running turn.
+
+    The turn is named by the `turn_id` that its stream's `turn` event has. A model call that is under way
+    is given up at once, code that runs ends within about a second, and another tool finishes its work
+    first. The stream then sends `cancelled` and a `result` that says so. Only the person who started a
+    turn can stop it.
     ---
     tags:
       - Agent Chat
-    description: >
-      The stream's first event is `turn` with a `turn_id`. Posting that id here stops the turn:
-      a running sandbox container is killed within about a second, and the agent stops at its
-      next model call or tool call (a model call already under way finishes first). The stream
-      then sends `cancelled` and ends. Only the person who started the turn can stop it.
-      Turns live in the process that streams them, so this assumes one gunicorn worker
-      (WEB_CONCURRENCY=1, as deployed).
     parameters:
       - in: body
         name: body
+        required: true
         schema:
           type: object
-          required: [turnId]
+          required:
+            - turnId
           properties:
             turnId:
               type: string
@@ -2716,7 +2290,7 @@ def agent_chat_cancel():
       200:
         description: The turn was told to stop.
       404:
-        description: No running turn of yours has that id (it may already have finished).
+        description: No running turn of the caller's has that id (`no_such_turn`). It may have ended already.
     """
     try:
         _request_user = _require_user()
@@ -2743,118 +2317,61 @@ def agent_chat_cancel():
 
 @app.route('/agent/chat/stream', methods=['POST'])
 def agent_chat_stream():
-    """
-    Stream agent chat events using Server-Sent Events (SSE). **This is the primary agent chat
-    endpoint**; `POST /agent/chat` is the non-streaming variant that returns the same final
-    payload as a single JSON response.
+    """Run one turn of the agent and stream what it does.
 
-    The response is `text/event-stream` with blocks of the form:
-    `event: <name>\\ndata: <json>\\n\\n`
+    The answer is a stream of server-sent events: blocks of `event: <name>` and `data: <JSON>`, each
+    followed by a blank line, and a comment (`: keepalive`) now and then while nothing happens. A turn
+    takes from a few seconds to many minutes, and it ends with `result` or with `error`. The smallest
+    request is `{"userQuery": "Which counties in Illinois have the most dams?"}`. `POST /agent/chat`
+    takes the same request and answers once, with what `result` carries.
 
-    Node-compatible events: `status`, `result`, `error`.
-    Additional categorized events: `routing`, `search`, `analysis`, `agent_trace`, `answer`, `file`.
-    `agent_trace` includes live LLM messages, LLM tool decisions, and MCP call lifecycle events.
+    **Conversations.** Send a `threadId` of your own making with every turn. A new one begins a
+    conversation, and the same one goes on with it. `memoryId` is for a conversation that is stored
+    already: its id is in `result` and in `GET /agent/conversations`. When the caller is signed in, one
+    that is new or belongs to somebody else is refused (`not_your_conversation`).
 
-    Accepts both camelCase (frontend) and snake_case field names; when both are present the
-    camelCase value wins. **Only `userQuery` is required** — every other field has a default.
+    **Files.** Upload them first (`POST /agent/files/upload`) and send their ids in `fileIds`. They stay
+    with the conversation, so later turns need not name them again. The files that a turn makes are in
+    the results of its tools: every object with a `file_id`, a `filename` and a `download_url` is one. A
+    tool's result is JSON inside a text, so parse the texts too. In `result` they are at
+    `agent_result.orchestration_result.analysis_results.tool_results[].content`.
 
-    Absolute minimum: `{ "userQuery": "Explain the National Inventory of Dams dataset" }`
+    **Stop, and coming back.** `POST /agent/chat/cancel` ends a turn by the id in its `turn` event. A
+    turn also ends when its client goes away, unless the request had a `turnKey`. Then it runs to its
+    end, its events carry their numbers (`id:`), and
+    `GET /agent/chat/turns/<turnKey>/events?after=<number>` goes on from there.
 
-    Recommended — supply a client-chosen `memoryId` so you control the conversation id from the
-    first turn: a fresh id starts a new conversation, and reusing the same id on later turns
-    continues it so follow-ups retain context.
+    **Events.** More may come, so ignore those that you do not know.
 
-    - New conversation (client picks the id):
-      `{ "userQuery": "Explain the National Inventory of Dams dataset", "memoryId": "agent-mem-1" }`
-    - Follow-up (same id continues it):
-      `{ "userQuery": "What are its related elements?", "memoryId": "agent-mem-1" }`
+    - `status`: the next step in words (`status`). With a `message`, the turn waits for a free place.
+    - `turn`: the turn's id (`turn_id`), by which it can be stopped.
+    - `node`: a stage begins or ends: `type` (`node_started`, `node_completed`), `stage`, and a
+      `message` to show.
+    - `routing`: what the turn begins with (`type` is `initialized`), and with `agentDev` the way that
+      it took (`route_trace`).
+    - `code_progress`: code runs in the sandbox: `stage` (`started`, `running`, `finished`),
+      `elapsed_s`, `timeout_s`, and its `purpose`.
+    - `code_review`: what a second model says about that code while it runs: `verdict` and `message`.
+    - `question`: the turn ends by asking the user something: `question`, `options`, and for an approval
+      the `call` that waits for it. The next turn's `userQuery` is the reply.
+    - `answer`: the answer as it was written (`type` is `completed`), then as it is kept (`result`).
+    - `result`: the turn is done. Its fields are those of `AgentChatResult`, at the end of this page.
+    - `cancelled`: the turn was stopped (`reason`). A `result` that says so follows.
+    - `error`: the turn could not be done. `error` says why in words.
+    - `search`, `analysis`: with `agentDev`, a tool's call, result or failure: `type` (`tool_call`,
+      `tool_result`, `tool_error`), and in `detail` its `name`, `args`, `content`, and what it does in
+      words (`phrase`).
+    - `agent_trace`: with `agentDev`, the same calls and the model's own steps, in order.
 
-    Omitting `memoryId` instead mints a NEW memory server-side and returns its id (in the terminal
-    `result` event), which you then reuse on later turns.
+    A plugin of the deployment may send events and read request fields of its own, such as the map's
+    `map_layer`. `GET /agent/plugins` names them (`events`, `request_fields`).
 
-    **Defaults when a field is omitted**
-
-    - `userQuery`: required (400 if missing).
-    - `memoryId` / `threadId`: none. With persistent memory on and no `memoryId`, a NEW memory
-      record is created and its id is returned (in the terminal `result` event), and a `threadId`
-      is auto-generated. Reuse the returned `memoryId`/`threadId` on later turns for continuity —
-      otherwise each call starts a new, history-less conversation.
-    - `conversationName`: `"agent-chat"` (name given to an auto-created memory).
-    - `turnKey`: none, and the turn ends when its client goes away. With a key (16 to 64 letters,
-      digits, `-` or `_`, new for each turn) it runs to its end, its events carry their numbers
-      (`id:`), and `GET /agent/chat/turns/<turnKey>/events?after=<number>` goes on from there.
-      The same request sent twice is one turn.
-    - `recentK`: null = include ALL recorded turns; `0` = ignore history this turn.
-    - `usePersistentMemory`: `true` (read/write OpenSearch-backed memory).
-    - `toolStrategy`: `"granular"`.
-    - `enabledSearchMethods`: null = ALL granular retrieval tools — `keyword_search`,
-      `semantic_search`, `neo4j_search` (+ its `neo4j_get_element_by_id` /
-      `neo4j_explore_related_nodes` companions), `spatial_search`, `opengeodata_search`,
-      `web_search`, `agent_kb_search`, `get_kb_block`. Supplying a list restricts to those names
-      (the neo4j companions are kept whenever `neo4j_search` is listed;
-      `agent_kb_search`/`get_kb_block` are dropped unless explicitly named).
-    - `web_search` queries the LIVE open web and returns metadata only (title, url, snippet) — no
-      page content. It is capped per turn (`AGENT_WEB_MAX_SEARCHES_PER_TURN`, default 3), never
-      runs as part of the deterministic multi-method sweep, and can be turned off for the whole
-      deployment with `AGENT_WEB_ENABLED=false`. Only URLs a search actually returned may appear as
-      download links in the answer; others are stripped.
-    - `web_fetch` is the second step: it READS one page found by `web_search` and returns only the
-      passages bearing on the question (boilerplate stripped, `AGENT_WEB_FETCH_MAX_CHARS`, default
-      6000). Capped separately (`AGENT_WEB_MAX_FETCHES_PER_TURN`, default 3) and enabled
-      automatically whenever `web_search` is — asking for `web_search` alone would otherwise let
-      the agent find pages it cannot read. Only http/https on standard web ports
-      (`AGENT_WEB_ALLOWED_PORTS`, default `80,443`) can be fetched; loopback, private addresses,
-      this deployment's own service hosts, and every redirect hop are checked, so it cannot be
-      steered into the internal network. Page text is returned to the model as untrusted evidence.
-    - `includeMcpTools`: server default `AGENT_INCLUDE_MCP_TOOLS` (ON); send `false` to disable.
-    - `mcpModules`: null = each peer's own modules (when MCP tools are on): search binds
-      `element_tools`, analyze `spatial_analysis_tools`. A list replaces both.
-    - `smartToolRouting`: `true`.
-    - `codeExec`: server default `AGENT_CODE_EXEC` (ON = sandboxed `execute_code` tool); send
-      `false` to disable.
-    - `agentDev`: server default `AGENT_DEV` (off = status-only SSE). When true, also emit the SSE
-      detail tier — tool args/results and LLM interactions. (Streaming-only; ignored by
-      `/agent/chat`.)
-    - `forcedIntent`: none (automatic intent classification).
-    - `fileIds` / `filePaths` / `skillPaths`: none.
-    - `verbose`: `false`.
-
-    **Uploading files**
-
-    1. POST the file(s) to `/agent/files/upload` (multipart/form-data, form field `file` or
-       `files`), with the conversation's `threadId` as a form field; the response returns a
-       `file_id` for each file. The `threadId` is what lets `list_conversation_files` list the
-       upload in this conversation and keeps other conversations from finding it by name.
-    2. Send those ids here as `fileIds`, with your `userQuery` and (for continuity) a stable
-       `threadId`/`memoryId`. The agent stages each file into its code/geo tools — inside
-       `execute_code` the file is reachable via the `input_files` argument and appears in the
-       working directory under both its `file_id` and its original filename. An extracted
-       shapefile (.shp/.shx/.dbf uploaded separately) can be referenced by ANY one component's
-       `file_id`; the siblings are auto-discovered. A file stays attached to the session
-       (keyed by `threadId`) on later turns, so a follow-up like "now plot it" can omit `fileIds`.
-
-       Example: `{ "userQuery": "Inspect this CSV and summarize by primary type",
-       "fileIds": ["file_0123456789ab"], "threadId": "agent-thread-1", "memoryId": "agent-mem-1" }`
-
-    **Downloadable files (how clients render download links)**
-
-    Every stored file — uploads and agent-generated artifacts (plots, exports, executed source) —
-    is described by a file record `{ "file_id", "filename", "download_url", "kind" }` whose
-    `download_url` is a HOST-RELATIVE path: `/agent/files/<file_id>/download`. Clients must
-    resolve it against the API origin they call (e.g. `new URL(download_url, apiOrigin)`); the
-    download endpoint is a plain unauthenticated GET. Alternatively, set the server env
-    `AGENT_PUBLIC_BASE_URL` (e.g. `https://agent.example.org`) and every emitted
-    `download_url` — including the image URLs embedded in the answer markdown — is already an
-    absolute URL, so clients need no resolution step. File records can appear at several places
-    in the stream — `file` events, tool results inside `search`/`analysis` detail payloads, and
-    the terminal `result` — so a robust client collects them from any event (deduping by
-    `file_id`) rather than watching a single event type. Image artifacts (PNG/JPG maps, plots)
-    may ALSO be embedded inline in the answer markdown as `![caption](download_url)`; when
-    rendering a separate attachments list, skip records whose resolved URL (or `/<file_id>/`
-    path segment) already appears in an inline image to avoid showing them twice. The reference
-    implementation is `examples/iguide_chat_prototype.html` (`collectDownloads` / `absoluteUrl` /
-    `renderFiles`).
-
+    **Errors.** Some faults of a request are answered with a status before the stream begins (below),
+    the others by its `error` event. Its `code` is `busy` (too many turns at once), `llm_transient`,
+    `backend_unreachable`, `internal_error` or `turn_cut` (the server restarted), and then the same
+    request may be sent again (`retryable`). With `invalid_request` or `llm_unauthenticated` that does
+    not help. Instead of a code there may be a `reason`: `not_your_conversation`, or `daily_limit` with
+    the time at which the caller's next day begins (`resets_at`).
     ---
     tags:
       - Agent Chat
@@ -2866,331 +2383,237 @@ def agent_chat_stream():
       - in: header
         name: X-API-KEY
         type: string
-        required: false
-        description: API key for agent chat endpoints when env var AGENT_CHAT_API_KEY is configured. The Authorization header with a Bearer token is also accepted.
+        description: This deployment's key, where it has one and the caller is not signed in.
       - in: body
         name: body
         required: true
-        description: Agent chat stream request. CamelCase frontend fields and snake_case backend aliases are both accepted; when both are present, the camelCase value is used.
+        description: >-
+          "Model" explains the fields. Each may also be written in snake_case (`thread_id`); where a
+          request has both, the camelCase one counts. A field that is left out or null takes its
+          default. Older clients may still send `toolStrategy`, `smartToolRouting`, `forcedIntent` and
+          `verbose`, which change nothing.
         schema:
-          type: object
-          required:
-            - userQuery
-          properties:
-            userQuery:
-              type: string
-              description: Natural-language user prompt. Required unless the snake_case alias `user_input` is supplied.
-              example: Inspect the attached CSV and summarize the main columns.
-            user_input:
-              type: string
-              description: Snake_case alias for `userQuery`.
-              example: Inspect the attached CSV and summarize the main columns.
-            memoryId:
-              type: string
-              nullable: true
-              description: Persistent memory id. If omitted and `usePersistentMemory` is true, a new memory record is created. Also used as the thread id when `threadId` is omitted.
-              example: demo-session-1
-            memory_id:
-              type: string
-              nullable: true
-              description: Snake_case alias for `memoryId`.
-              example: demo-session-1
-            threadId:
-              type: string
-              nullable: true
-              description: LangGraph/checkpointer thread id for streamed agent execution. If omitted, `memoryId` is used.
-              example: demo-thread-1
-            thread_id:
-              type: string
-              nullable: true
-              description: Snake_case alias for `threadId`.
-              example: demo-thread-1
-            conversationName:
-              type: string
-              nullable: true
-              description: Friendly name used when the endpoint creates a new persistent memory.
-              example: Streaming CSV analysis
-            conversation_name:
-              type: string
-              nullable: true
-              description: Snake_case alias for `conversationName`.
-              example: Streaming CSV analysis
-            recentK:
-              type: integer
-              nullable: true
-              description: Number of recent memory turns to include in chat history. Use 0 to ignore history for this turn.
-              default: null
-              example: 8
-            recent_k:
-              type: integer
-              nullable: true
-              description: Snake_case alias for `recentK`.
-              example: 8
-            toolStrategy:
-              type: string
-              enum:
-                - granular
-                - full_pipeline
-              default: granular
-              description: Agent tool mode. `granular` exposes individual keyword, semantic, Neo4j, spatial, OpenGeoData, QGIS, file, and skill tools. `full_pipeline` exposes the compatibility RAG pipeline tool.
-              example: granular
-            tool_strategy:
-              type: string
-              enum:
-                - granular
-                - full_pipeline
-              description: Snake_case alias for `toolStrategy`.
-              example: granular
-            includeMcpTools:
-              type: boolean
-              nullable: true
-              description: Include MCP-backed tools (spatial/data analysis) in the agent toolset. Omit to use the server default from AGENT_INCLUDE_MCP_TOOLS (ON); send false to disable for this request.
-              example: true
-            include_mcp_tools:
-              type: boolean
-              description: Snake_case alias for `includeMcpTools`.
-              example: false
-            mcpModules:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: MCP module allowlist. May be an array of module names or a comma-separated string.
-              example: ["search_tools", "data_tools"]
-            mcp_modules:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `mcpModules`.
-              example: ["search_tools", "data_tools"]
-            enabledSearchMethods:
-              type: array
-              items:
-                type: string
-                enum:
-                  - keyword_search
-                  - semantic_search
-                  - neo4j_search
-                  - neo4j_get_element_by_id
-                  - neo4j_explore_related_nodes
-                  - spatial_search
-                  - opengeodata_search
-                  - web_search
-                  - web_fetch
-                  - agent_kb_search
-                  - get_kb_block
-              nullable: true
-              description: >-
-                Optional retrieval tool allowlist used with the granular strategy. May be an array or a comma-separated string. Omit it (or send an empty list) to use ALL methods. Names are case-insensitive and common short forms are accepted (`keyword`, `semantic`, `neo4j`, `spatial`, `opengeodata`, `web`, `webfetch`); an UNRECOGNIZED name is rejected with HTTP 400 rather than silently disabling retrieval. When `neo4j_search` is enabled, the companion Neo4j id and related-node tools are also available.
-              example: ["keyword_search", "semantic_search", "opengeodata_search"]
-            enabled_search_methods:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `enabledSearchMethods`.
-              example: ["keyword_search", "semantic_search"]
-            usePersistentMemory:
-              type: boolean
-              default: true
-              description: Whether to load and update persistent conversation memory.
-              example: true
-            use_persistent_memory:
-              type: boolean
-              description: Snake_case alias for `usePersistentMemory`.
-              example: true
-            smartToolRouting:
-              type: boolean
-              default: true
-              description: Whether the orchestration layer should classify intent and restrict allowed tools before invoking the agent.
-              example: true
-            smart_tool_routing:
-              type: boolean
-              description: Snake_case alias for `smartToolRouting`.
-              example: true
-            forcedIntent:
-              type: string
-              nullable: true
-              description: Optional override for the routing intent classifier. Use only for debugging or deterministic tests.
-              example: search
-            forced_intent:
-              type: string
-              nullable: true
-              description: Snake_case alias for `forcedIntent`.
-              example: search
-            filePaths:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Local filesystem paths to expose to the agent through file tools. Prefer `fileIds` for files uploaded through `/agent/files/upload`.
-              example: ["./data/Crimes_-_2026_20260406.csv"]
-            file_paths:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `filePaths`.
-              example: ["./data/Crimes_-_2026_20260406.csv"]
-            fileIds:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Managed file ids returned by `/agent/files/upload` or by agent-generated output tools such as `write_output_file`.
-              example: ["file_0123456789ab"]
-            file_ids:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `fileIds`.
-              example: ["file_0123456789ab"]
-            skillPaths:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Directories searched for agent skills. Also accepted as `skillRoots` or `skill_roots`.
-              example: ["./skills"]
-            skill_paths:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Snake_case alias for `skillPaths`.
-              example: ["./skills"]
-            skillRoots:
-              type: array
-              items:
-                type: string
-              nullable: true
-              description: Alternate camelCase name for skill search roots.
-              example: ["./skills"]
-            verbose:
-              type: boolean
-              default: false
-              description: Enables verbose LangChain/agent execution logging.
-              example: false
-            codeExec:
-              type: boolean
-              nullable: true
-              description: Enable the sandboxed `execute_code` tool. Omit to use the server default from AGENT_CODE_EXEC (ON); send false to disable for this request.
-              example: true
-            code_exec:
-              type: boolean
-              nullable: true
-              description: Snake_case alias for `codeExec`.
-            agentDev:
-              type: boolean
-              nullable: true
-              description: Streaming-only. When true, emit the SSE detail tier (tool args/results, LLM interactions); omit to use the server default from AGENT_DEV (off = status-only events).
-              example: false
-            agent_dev:
-              type: boolean
-              nullable: true
-              description: Snake_case alias for `agentDev`.
-          example:
-            userQuery: Inspect the attached CSV and summarize the main columns.
-            memoryId: demo-session-1
-            threadId: demo-thread-1
-            conversationName: Streaming CSV analysis
-            recentK: 8
-            toolStrategy: granular
-            enabledSearchMethods: ["keyword_search", "semantic_search", "opengeodata_search"]
-            usePersistentMemory: true
-            smartToolRouting: true
-            forcedIntent: search
-            fileIds: ["file_0123456789ab"]
-            skillPaths: ["./skills"]
-            verbose: false
-            agentDev: false
+          $ref: '#/definitions/AgentChatRequest'
     responses:
       200:
-        description: |
-          Server-Sent Events stream. Each event block is formatted as `event: <name>\\ndata: <json>\\n\\n`.
-
-          Node-compatible events:
-          - `status`: progress message with a `status` string.
-          - `result`: final payload with the same JSON shape as `/agent/chat`.
-          - `error`: streamed error payload. Missing `userQuery` is reported this way after the stream is opened.
-
-          Additional UI events:
-          - `node`: graph node lifecycle (`node_started` / `node_completed`) with a
-            human-readable `message`. This carries MOST of the progress text a user reads —
-            triage, the supervisor's next step, each peer starting and finishing. A client
-            that has no branch for it drops that text into whatever its default branch does,
-            which is how one client rendered nine rows of routing bookkeeping per turn.
-          - `routing`: route initialization, intent/policy state, and final route trace.
-          - `search`: search-agent starts, completions, tool calls, tool results, and tool errors.
-          - `analysis`: analysis/code-agent starts, completions, tool calls, tool results, and tool errors.
-          - `agent_trace`: normalized live LLM messages, LLM tool decisions, MCP call lifecycle events, and diagnostic trace events.
-          - `answer`: intermediate completed/final-answer payloads.
-          - `file`: generated artifact notifications.
+        description: The turn's events. This is a short turn on an uploaded file, its long parts cut.
         schema:
           type: string
           example: |
             event: status
-            data: {"status":"Agent chat started"}
+            data: {"status": "Agent chat started"}
 
-            event: routing
-            data: {"type":"initialized","detail":{"stage":"initialized","thread_id":"demo-thread-1","tool_strategy":"granular","available_agents":["answer_from_memory","search_agent_evidence","analysis_agent_answer"],"available_skills":[]}}
-
-            event: node
-            data: {"type":"node_started","stage":"triage","node":"triage","agent":"","message":"Routing the request","detail":{"stage":"triage","message":"Routing the request"}}
+            event: turn
+            data: {"turn_id": "2688754f915a4248b4125354d8afbd7d"}
 
             event: node
-            data: {"type":"node_completed","stage":"supervisor","node":"supervisor","agent":"","message":"Next: analyze","detail":{"stage":"supervisor","route":"analyze","message":"Next: analyze"}}
+            data: {"type": "node_started", "stage": "analyze", "node": "analyze", "agent": "orchestrator_agent", "message": "Working with its tools", "detail": {}}
 
-            event: agent_trace
-            data: {"type":"route_decision","agent":"orchestrator_agent","label":"Route decision","message":"route=search_then_analysis; intent=search","detail":{"kind":"agent_route_decision","route":"search_then_analysis"}}
+            event: node
+            data: {"type": "node_started", "stage": "synthesize", "node": "synthesize", "agent": "orchestrator_agent", "message": "Composing answer", "detail": {}}
 
             event: answer
-            data: {"type":"result","answer":"The CSV includes ID, date, primary type, description, location, latitude, and longitude columns.","detail":{"answer":"The CSV includes ID, date, primary type, description, location, latitude, and longitude columns."}}
+            data: {"type": "result", "answer": "The file has two dams.", "detail": {}}
 
             event: result
-            data: {"answer":"The CSV includes ID, date, primary type, description, location, latitude, and longitude columns.","message_id":"9dc05b2c-4d1b-46f8-b640-ef1f490f0b62","elements":[],"count":0,"retrievalSteps":[],"reactHistory":[],"memoryId":"demo-session-1","threadId":"demo-thread-1","routeTrace":{"route":"search_then_analysis","called_tools":["search_agent_evidence","analysis_agent_answer"]},"artifacts":{},"agent_result":{"final_answer":"The CSV includes ID, date, primary type, description, location, latitude, and longitude columns."},"fileIds":["file_0123456789ab"],"filePaths":[],"skillPaths":["skills"],"availableSkills":[]}
-        examples:
-          text/event-stream: |
-            event: status
-            data: {"status":"Agent chat started"}
-
-            event: routing
-            data: {"type":"route_trace","detail":{"query":"Inspect the attached CSV and summarize the main columns.","route":"search_then_analysis","available_agents":["answer_from_memory","search_agent_evidence","analysis_agent_answer"],"called_tools":["search_agent_evidence","analysis_agent_answer"],"analysis_called_tools":["read_uploaded_file"],"selected_skills":[],"chat_history_available":true}}
-
-            event: search
-            data: {"type":"tool_call","agent":"search_agent","node":null,"detail":{"name":"read_uploaded_file","args":{"file_id":"file_0123456789ab"}}}
-
-            event: agent_trace
-            data: {"type":"tool_call","agent":"search_agent","label":"LLM tool decision","message":"read_uploaded_file({\"file_id\": \"file_0123456789ab\"})","tool_calls":[{"name":"read_uploaded_file","args":{"file_id":"file_0123456789ab"}}],"detail":{"kind":"llm_tool_decision","agent":"search_agent","name":"read_uploaded_file","args":{"file_id":"file_0123456789ab"}}}
-
-            event: result
-            data: {"answer":"The CSV includes ID, date, primary type, description, location, latitude, and longitude columns.","message_id":"9dc05b2c-4d1b-46f8-b640-ef1f490f0b62","elements":[],"count":0,"retrievalSteps":[],"reactHistory":[],"memoryId":"demo-session-1","threadId":"demo-thread-1","routeTrace":{"query":"Inspect the attached CSV and summarize the main columns.","route":"search_then_analysis","available_agents":["answer_from_memory","search_agent_evidence","analysis_agent_answer"],"called_tools":["search_agent_evidence","analysis_agent_answer"],"analysis_called_tools":["read_uploaded_file"],"selected_skills":[],"chat_history_available":true},"artifacts":{},"agent_result":{"final_answer":"The CSV includes ID, date, primary type, description, location, latitude, and longitude columns.","thread_id":"demo-thread-1","route_trace":{"route":"search_then_analysis"},"available_skills":[],"orchestration_result":{"messages":[]}},"fileIds":["file_0123456789ab"],"filePaths":[],"skillPaths":["skills"],"availableSkills":[]}
+            data: {"answer": "The file has two dams.", "message_id": "623ca4f4-6f8f-46d9-9ff4-ba9e4077ff33", "threadId": "my-conversation-1", "memoryId": "my-conversation-1", "fileIds": ["file_2488a3d0a8af"], "agent_result": {}}
       400:
-        description: Pre-stream validation error. Most body validation failures are returned as an SSE `error` event with HTTP 200 after the stream is opened.
-        schema:
-          type: object
-          properties:
-            error:
-              type: string
-              example: enabled_search_methods must be a list of strings or a comma-separated string
+        description: >-
+          The body is not a JSON object, `rewindTo` or `turnKey` is malformed, or the request has
+          `filePaths`, which is no longer read. `error` says which.
+      401:
+        description: The sign-in has expired (`reason` is `token_expired`). Get a new token and ask again.
       403:
-        description: Forbidden - invalid or missing API key when AGENT_CHAT_API_KEY is configured.
-        schema:
-          type: object
-          properties:
-            error:
+        description: Not signed in, not allowed, or a wrong key. `reason` or `error` says which.
+      404:
+        description: The `turnKey` names a turn of somebody else.
+    definitions:
+      AgentChatRequest:
+        type: object
+        required:
+          - userQuery
+        example:
+          userQuery: Which counties in Illinois have the most dams?
+          threadId: my-conversation-1
+        properties:
+          userQuery:
+            type: string
+            description: What the user asks. The only field that a request needs. Also read as `user_input`.
+          threadId:
+            type: string
+            description: The conversation, by an id of your own making.
+          memoryId:
+            type: string
+            description: A stored conversation, by the id that its `result` has. Not needed beside a `threadId`.
+          conversationName:
+            type: string
+            description: A name for the stored conversation, read when the request has neither id.
+          recentK:
+            type: integer
+            description: >-
+              How many earlier turns the step that writes the answer is given. Without it, all of them.
+              The agent's own memory of the conversation is not cut; a new `threadId` begins without one.
+          usePersistentMemory:
+            type: boolean
+            default: true
+            description: Whether the turn is saved to the stored conversation, and begins from what is there.
+          fileIds:
+            type: array
+            items:
               type: string
-              example: "Forbidden: invalid API key."
-      500:
-        description: Internal server error.
-        schema:
-          type: object
-          properties:
-            error:
+            description: Files for this turn, by the ids that the upload gave.
+          rewindTo:
+            type: integer
+            description: >-
+              For an earlier message that the user has edited. The conversation keeps this many of its
+              turns, the later ones are dropped, and `userQuery` is answered after them. Where that
+              cannot be done nothing changes, and the `error` has the `reason` `rewind_refused`.
+          turnKey:
+            type: string
+            description: >-
+              Lets the turn run to its end without its client. 16 to 64 letters, digits, `-` or `_`, new
+              for each turn; the same request sent twice is one turn. For the stream only.
+          provider:
+            type: string
+            description: >-
+              Whose model answers, as `GET /agent/models` lists them. Where people sign in, the deployment
+              chooses and this is not read. Also read as `llmProvider`.
+          model:
+            type: string
+            description: Which model answers, as with `provider`. Also read as `llmModel`.
+          reasoningEffort:
+            type: string
+            enum: [none, low, medium, high, xhigh]
+            description: How long a reasoning model may think. Dropped for a model that has no such setting.
+          enabledSearchMethods:
+            type: array
+            items:
               type: string
-              example: "Internal server error: agent execution failed"
+              enum: [keyword_search, semantic_search, neo4j_search, neo4j_get_element_by_id,
+                     neo4j_explore_related_nodes, spatial_search, opengeodata_search, overpass_search,
+                     web_search, web_fetch, agent_kb_search, get_kb_block, kb_method_search,
+                     get_method_contract]
+            description: >-
+              The ways to search the catalogue and the web, if not all of them. The knowledge base's own
+              tools and OpenStreetMap's (`overpass_search`) stay either way. An unknown name is refused.
+          codeExec:
+            type: boolean
+            description: >-
+              Whether the agent may write and run code in its sandbox. Without it, as the deployment
+              says. Only in local and dev mode does `true` turn on what the deployment has off.
+          includeMcpTools:
+            type: boolean
+            description: Whether to offer the tools of this project's MCP server. Without it, as the deployment says.
+          mcpModules:
+            type: array
+            items:
+              type: string
+            description: Which modules of that server. Without it, `spatial_analysis_tools`.
+          skillPaths:
+            type: array
+            items:
+              type: string
+            description: Folders on the server to read skills from, in local and dev mode. Also read as `skillRoots`.
+          agentLoop:
+            type: string
+            enum: [single, peers]
+            description: >-
+              Which agent runs the turn, where the deployment leaves that open. `single` is the default,
+              `peers` the older one, which is no longer developed.
+          validation:
+            type: boolean
+            description: >-
+              `false` leaves out the model that checks the answer against its sources. The checks that go
+              by rules always run. Also read as `validate`.
+          chatOnly:
+            type: boolean
+            description: For a client that shows text alone. The turn then draws no map, and knows that there is none.
+          createMode:
+            type: boolean
+            description: Lets the turn write and test a tool for the user. For signed-in users, not on a chat-only turn.
+          agentDev:
+            type: boolean
+            description: >-
+              Whether to send the detailed events (`search`, `analysis`, `agent_trace`). Without it, as
+              the deployment says. For the stream only.
+      AgentChatResult:
+        type: object
+        properties:
+          answer:
+            type: string
+            description: The answer, as Markdown.
+          message_id:
+            type: string
+            description: The turn's id in the stored conversation.
+          threadId:
+            type: string
+            description: The conversation. Send it with the next turn.
+          memoryId:
+            type: string
+            description: The stored conversation, null where none is kept.
+          fileIds:
+            type: array
+            items:
+              type: string
+            description: The files that the request named.
+          agent_result:
+            type: object
+            description: >-
+              The run itself. In its `orchestration_result` are the documents that it found (`evidence`)
+              and what its tools returned (`analysis_results`).
+          opengeodata_results:
+            type: array
+            items:
+              type: object
+            description: >-
+              The records of public datasets that it found, with `title`, `url`, `provider`, and `bbox`
+              where that is known.
+          routeTrace:
+            type: object
+            description: What ran, in short, with `route`, `called_tools` and `analysis_called_tools`.
+          availableSkills:
+            type: array
+            items:
+              type: object
+            description: The skills that the turn could load, with `name` and `description`.
+          skillPaths:
+            type: array
+            items:
+              type: string
+            description: As in the request.
+          usage:
+            type: object
+            description: >-
+              What the turn's model calls took and cost, in total and by model. For a signed-in user
+              also what they have used `today`, with their limits.
+          chatOnly:
+            type: boolean
+            description: True on a chat-only turn.
+          validation:
+            type: boolean
+            description: False when no model checked the answer.
+          warning:
+            type: string
+            description: What went wrong beside the answer, such as a turn that could not be saved.
+          elements:
+            type: array
+            items:
+              type: object
+            description: >-
+              Always empty, as are `count`, `retrievalSteps`, `reactHistory` and `artifacts`. They are
+              kept for older clients.
+          count:
+            type: integer
+          retrievalSteps:
+            type: array
+            items:
+              type: object
+          reactHistory:
+            type: array
+            items:
+              type: object
+          artifacts:
+            type: object
     """
     try:
         # Identity first: it can satisfy the credential check on its own, and running the key
@@ -3208,7 +2631,7 @@ def agent_chat_stream():
             logger.error("Agent chat stream API key misconfigured: %s", exc)
             return jsonify({"error": "Server misconfiguration: API key not set"}), 500
 
-        data = request.get_json() or {}
+        data = _chat_request_body()
         normalized = _normalize_agent_chat_request(data)
         user_query = normalized["user_query"]
         if not user_query:
@@ -3275,7 +2698,6 @@ def agent_chat_stream():
                     use_persistent_memory=bool(normalized.get("use_persistent_memory", True)),
                     smart_tool_routing=bool(normalized.get("smart_tool_routing", True)),
                     forced_intent=normalized.get("forced_intent"),
-                    file_paths=normalized.get("file_paths"),
                     file_ids=normalized.get("file_ids"),
                     skill_roots=normalized.get("skill_roots"),
                     verbose=bool(normalized.get("verbose", False)),
@@ -3383,9 +2805,6 @@ def agent_chat_stream():
                         "llm_usage",
                     }:
                         yield _sse_event("agent_trace", _agent_trace_event(payload))
-
-                    if event_name == "artifact":
-                        yield _sse_event("file", {"type": "artifact", "agent": str(agent_role or ""), "detail": payload})
 
                     if event_name in {"turn", "code_progress", "code_review", "cancelled"}:
                         # turn: the id Stop cancels (POST /agent/chat/cancel). code_progress: a

@@ -176,8 +176,20 @@ def _assert_chat_memory_owner(normalized: dict) -> None:
             normalized["use_persistent_memory"] = False
 
 
+def _chat_request_body() -> dict:
+    """The chat request as it was sent. Anything but a JSON object is the caller's mistake: a ``ValueError``."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise ValueError("The request's body must be a JSON object, sent as application/json")
+    return data
+
+
 def _normalize_agent_chat_request(data: dict) -> dict:
     """Normalize camelCase frontend fields to internal snake_case, accepting both."""
+    if _coalesce(data.get("filePaths"), data.get("file_paths")):
+        # No tool opens a path since stage 372, so a turn given some sent the model looking for them.
+        raise ValueError("filePaths is no longer read. Upload the files to /agent/files/upload, and send "
+                         "their ids in fileIds")
     user_query = _coalesce(data.get("userQuery"), data.get("user_input"))
     memory_id = _coalesce(data.get("memoryId"), data.get("memory_id"))
     thread_id = _coalesce(data.get("threadId"), data.get("thread_id"))
@@ -201,7 +213,6 @@ def _normalize_agent_chat_request(data: dict) -> dict:
         and _persistent_memory_allowed())
     smart_tool_routing = bool(_coalesce(data.get("smartToolRouting"), data.get("smart_tool_routing"), True))
     forced_intent = _coalesce(data.get("forcedIntent"), data.get("forced_intent"))
-    file_paths = _coalesce(data.get("filePaths"), data.get("file_paths"))
     file_ids = _coalesce(data.get("fileIds"), data.get("file_ids"))
     skill_roots = _coalesce(data.get("skillPaths"), data.get("skill_paths"), data.get("skillRoots"), data.get("skill_roots"))
     verbose = bool(_coalesce(data.get("verbose"), False))
@@ -256,7 +267,6 @@ def _normalize_agent_chat_request(data: dict) -> dict:
         "use_persistent_memory": use_persistent_memory,
         "smart_tool_routing": smart_tool_routing,
         "forced_intent": forced_intent,
-        "file_paths": file_paths,
         "file_ids": file_ids,
         "skill_roots": skill_roots,
         "verbose": verbose,
@@ -336,5 +346,5 @@ def _sse_event(name, data):
 __all__ = ["DEMO_MODEL_DEFAULT", "DEMO_PROVIDER_DEFAULT", "PERSISTENT_MEMORY_ENV",
            "_assert_chat_memory_owner", "_client_may_choose_the_model", "_coalesce",
            "_cors_origins", "cors_allowed_origins", "_daily_limit_refusal", "_demo_mode", "_demo_model",
-           "_normalize_agent_chat_request", "_parse_enabled_search_methods", "_parse_mcp_modules",
+           "_chat_request_body", "_normalize_agent_chat_request", "_parse_enabled_search_methods", "_parse_mcp_modules",
            "_persistent_memory_allowed", "_sse_event"]

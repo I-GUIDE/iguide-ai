@@ -128,33 +128,6 @@ def _extract_opengeodata_results(agent_result: Optional[Mapping[str, Any]]) -> L
         return []
 
 
-def _normalize_file_paths(file_paths: Optional[Sequence[Any]]) -> List[str]:
-    if isinstance(file_paths, (str, bytes)):
-        file_paths = [file_paths]
-    normalized: List[str] = []
-    for value in file_paths or []:
-        text = str(value or "").strip()
-        if not text:
-            continue
-        try:
-            normalized.append(str(Path(text).expanduser()))
-        except Exception:
-            normalized.append(text)
-    return normalized
-
-
-def _augment_user_input_with_files(user_input: str, file_paths: Sequence[str]) -> str:
-    if not file_paths:
-        return user_input
-    attachment_lines = "\n".join(f"- {path}" for path in file_paths)
-    return (
-        f"{user_input}\n\n"
-        "Attached files are available to the agent via local file tools. "
-        "Use the provided paths if file inspection is needed:\n"
-        f"{attachment_lines}"
-    )
-
-
 def _normalize_file_ids(file_ids: Optional[Sequence[Any]]) -> List[str]:
     if isinstance(file_ids, (str, bytes)):
         file_ids = [file_ids]
@@ -290,7 +263,6 @@ def _run_turn(
     use_persistent_memory: bool = True,
     smart_tool_routing: bool = True,
     forced_intent: Optional[str] = None,
-    file_paths: Optional[Sequence[Any]] = None,
     file_ids: Optional[Sequence[Any]] = None,
     skill_roots: Optional[Sequence[Any]] = None,
     verbose: bool = False,
@@ -304,7 +276,6 @@ def _run_turn(
     effective_memory_id = memory_id or thread_id
     memory_doc: Optional[Mapping[str, Any]] = None
     memory_warning: Optional[str] = None
-    normalized_file_paths = _normalize_file_paths(file_paths)
     normalized_file_ids = _normalize_file_ids(file_ids)
     normalized_enabled_search_methods = _normalize_enabled_search_methods(enabled_search_methods)
     normalized_skill_roots = _normalize_skill_roots(skill_roots)
@@ -335,8 +306,7 @@ def _run_turn(
     effective_file_ids = list(dict.fromkeys([*get_session_files(agent_thread_id), *normalized_file_ids]))
 
     chat_history = _build_chat_history(memory_doc, recent_k=recent_k)
-    effective_input = _augment_user_input_with_files(user_input, normalized_file_paths)
-    effective_input = _augment_user_input_with_file_ids(effective_input, effective_file_ids)
+    effective_input = _augment_user_input_with_file_ids(user_input, effective_file_ids)
 
     result = run_agent_query(
         effective_input,
@@ -391,7 +361,6 @@ def _run_turn(
         "message_id": message_id,
         "memory_id": effective_memory_id,
         "thread_id": effective_thread_id,
-        "file_paths": normalized_file_paths,
         "file_ids": normalized_file_ids,
         "skill_roots": normalized_skill_roots,
         "available_skills": result.get("available_skills") or [],
@@ -474,7 +443,6 @@ def _stream_turn(
     use_persistent_memory: bool = True,
     smart_tool_routing: bool = True,
     forced_intent: Optional[str] = None,
-    file_paths: Optional[Sequence[Any]] = None,
     file_ids: Optional[Sequence[Any]] = None,
     skill_roots: Optional[Sequence[Any]] = None,
     verbose: bool = False,
@@ -489,7 +457,6 @@ def _stream_turn(
     effective_memory_id = memory_id or thread_id
     memory_doc: Optional[Mapping[str, Any]] = None
     memory_warning: Optional[str] = None
-    normalized_file_paths = _normalize_file_paths(file_paths)
     normalized_file_ids = _normalize_file_ids(file_ids)
     normalized_enabled_search_methods = _normalize_enabled_search_methods(enabled_search_methods)
     normalized_skill_roots = _normalize_skill_roots(skill_roots)
@@ -500,7 +467,6 @@ def _stream_turn(
             "stage": "agent_chat_started",
             "memory_id": effective_memory_id,
             "thread_id": effective_thread_id,
-            "file_paths": normalized_file_paths,
             "file_ids": normalized_file_ids,
             "skill_roots": normalized_skill_roots,
             "enabled_search_methods": normalized_enabled_search_methods,
@@ -563,8 +529,7 @@ def _stream_turn(
     effective_file_ids = list(dict.fromkeys([*get_session_files(agent_thread_id), *normalized_file_ids]))
 
     chat_history = _build_chat_history(memory_doc, recent_k=recent_k)
-    effective_input = _augment_user_input_with_files(user_input, normalized_file_paths)
-    effective_input = _augment_user_input_with_file_ids(effective_input, effective_file_ids)
+    effective_input = _augment_user_input_with_file_ids(user_input, effective_file_ids)
     completed_response: Optional[Dict[str, Any]] = None
     # The durable record of this turn. Collected unfiltered — `agent_dev` decides what the
     # VIEWER sees, and a record that only holds what someone happened to switch on is not a
@@ -701,7 +666,6 @@ def _stream_turn(
         "message_id": message_id,
         "memory_id": effective_memory_id,
         "thread_id": (completed_response or {}).get("thread_id") or effective_thread_id,
-        "file_paths": normalized_file_paths,
         "file_ids": normalized_file_ids,
         "skill_roots": normalized_skill_roots,
         "available_skills": (completed_response or {}).get("available_skills") or [],

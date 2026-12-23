@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **7736 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **7766 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -306,6 +306,10 @@ An analysis result reaches the user as an **interactive map layer**, not a file 
   prompt change on map turns is measured before it ships.
 - **No code under `api/` names the map** (stage 157, `test_upload_fields.py`): a plugin adds to an
   upload's record through `Plugin.upload_fields` (the map's `layer_id`). Comments may explain.
+- **What the chat routes take and send is described in the docstring of `agent_chat_stream`**, which is the
+  page at `/apidocs/` (stage 378). `test_apidocs_spec.py` compares it with the code, so a new request field,
+  event, error code or field of the result fails there until it is described. So does a new route under
+  `/agent/`, unless only our own page calls it. A route's first line is its whole summary, and the rest is Markdown.
 - **A plugin's request fields are declared** (`Plugin.request_fields`, `read_request`,
   `bind_request`, stage 151). The server binds them for the turn and the gateway front forwards
   what the plugins read; neither names a plugin's field. A field the host reads itself

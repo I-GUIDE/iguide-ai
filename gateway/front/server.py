@@ -422,8 +422,8 @@ def chat_stream():
         return jsonify({"error": str(exc)}), 403
     except RuntimeError:
         return jsonify({"error": "Server misconfiguration: API key not set"}), 500
-    data = request.get_json(silent=True) or {}
     try:
+        data = request_contract._chat_request_body()
         key = turn_jobs.key_in(data)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400

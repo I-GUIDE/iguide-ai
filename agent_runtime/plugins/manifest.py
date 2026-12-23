@@ -28,7 +28,7 @@ _REQUEST_FIELD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,47}$")
 #: one (stage 151): it would be handed, and could rebind, what the host decides.
 HOST_REQUEST_FIELDS = frozenset("""
     user_input userQuery thread_id threadId memory_id memoryId turn_id turnId
-    chatOnly chat_only createMode create_mode gatewayMemory agentLoop agent_loop validation
+    chatOnly chat_only createMode create_mode gatewayMemory agentLoop agent_loop validation validate
     model provider reasoning_effort reasoningEffort llmModel llm_model llmProvider llm_provider
     file_ids fileIds filePaths file_paths codeExec code_exec codePeer code_peer codePeerModel
     code_peer_model includeMcpTools include_mcp_tools mcpModules mcp_modules enabledSearchMethods

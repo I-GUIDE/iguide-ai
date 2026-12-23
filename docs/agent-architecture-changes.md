@@ -401,6 +401,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 375 | [A large raster leaves the process its memory](#stage-375) | 2026-12-23 | One process answers everybody, and the raster tools took up to 120 bytes of its memory for each pixel, so a whole state at 30 m would have taken about 20 GB. A tool now reads at most 40 million pixels, or only the part around the polygons, works on some rows at a time, and gives the map a picture of at most 4,096 pixels on a side. A state is drawn with 0.9 GB |
 | 376 | [A raster is read the right way up](#stage-376) | 2026-12-23 | The raster tools took every raster as if its first row were the northern one. In a GeoTIFF written from a NetCDF file it is often the southern one, and then the aspect was mirrored: 146° where the ground falls towards 34°. A raster now goes through every tool with its northern row first. A grid that is turned is refused where that matters and drawn where it lies, and a raster without a transform is no longer taken to lie at 0, 0 |
 | 377 | [A tool that code calls goes to the same guards](#stage-377) | 2026-12-23 | Where the tool bridge is on, which is in no release, code in the sandbox calls five functions of the agent's. No rule or guard was asked about such a call, a tool that the user had switched off was still there for the code, and a user's own tool had the bridge too, although it is to reach only what it declares. Each call now goes to the guards, a function goes with its plugin, and only `execute_code`'s runs have the bridge |
+| 378 | [The page about the API says what the server does](#stage-378) | 2026-12-23 | The page at `/apidocs/` described five fields of a chat request that are of no use and left out nine that the server reads. It named an event that nothing sends, and it told a client to begin a conversation in a way that a signed-in caller gets a 404 for. The chat routes are described anew, the request and the result once for both, and a test takes the fields, events and error codes from the code and fails when the page says something else |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32055,3 +32056,46 @@ switched that off or the deployment left it out, and so do the words about it; e
 user's tool, its tests and its guard find no bridge, and `execute_code` does. The 13 new tests failed on the old code. 19 deliberate mistakes were each noticed. The first run
 of the full suite failed in `test_lineage.py`: what the bridge says about its hosts is registered for the whole process, so the note of one test supported the claim of another.
 The shared set-up gives each test a registry of its own now. The full suite: 7,905 passed, 0 failed.
+
+## Stage 378 — The page about the API says what the server does {#stage-378}
+
+**Why.** `/apidocs/` is where the author of another program learns how to call the agent. Read beside the code, it was wrong in ways that cost such an author time:
+
+- The two chat routes described 17 and 18 fields. Four of them change nothing, and a fifth names files by paths that no tool opens. Nine that the server reads were missing, such
+  as `model`, `validation`, `rewindTo` and `turnKey`.
+- It recommended a `memoryId` of the client's own for the first turn. A signed-in caller who does that gets a 404 (`not_your_conversation`), because it names no conversation of
+  theirs. With a `threadId` the same turn runs.
+- It described an event (`file`) that nothing sends. Its example answers were those of an earlier design, before the supervisor. Two routes that a client with a `turnKey` needs
+  were not on the page.
+- It said that a turn which is stopped waits for a model call to finish, which it has not done since [stage 337](#stage-337), and that an edit takes a published example off the
+  list, which it has not done since [stage 367](#stage-367).
+
+Nobody was told, because the only test there was held that the page builds.
+
+**What.** The chat routes are described anew, in 363 lines instead of 965. The request and the result are written down once, for both routes (`AgentChatRequest`,
+`AgentChatResult`), and the events in the text of the streaming route. The page begins with who may call and which routes are not on it. Its text is read as Markdown now
+(`NO_SANITIZER`): before, each line of the source was a line of the page, and lists fell apart.
+
+`test_apidocs_spec.py` compares it with the code. It runs both routes with a request that notes which names it is asked for. The events and error codes come from the calls that
+write them, the result's fields from the function that builds it, and the values that three of the fields take from the modules that know them. So a new field, event or code
+fails there until it is described, or named in the test with the reason why not. A route under `/agent/` is on the page, or it is one that only our own page calls.
+
+**What the comparison found in the code.**
+
+- `filePaths` is refused, with the way on: upload the file, send its id. No tool opens a path since [stage 372](#stage-372), but a request that named some still told the model to
+  use them.
+- A body that is not JSON was answered with 500, as if the server had failed, and behind the gateway as a question that is missing. It is a 400 in both places, from one function
+  (`request_contract._chat_request_body`).
+- `validate`, the second name of `validation`, was free for a plugin to declare as its own.
+
+**What it leaves.** `smartToolRouting`, `forcedIntent`, `verbose` and `toolStrategy` are still accepted, because our page and older clients send them. The model gets the same
+requests whatever the first three say; the last has one value left. `enabledSearchMethods` narrows how the agent searches the catalogue and the web. The knowledge base's own
+tools and OpenStreetMap's belong to other plugins and stay, which the old text denied and the new one says. The routes for tools, rules, moderation and admin mode are not
+described: they change with our page.
+
+**Way not taken.** Building the description from the code, for instance from a declared model of the request. The contract reads a request by hand, with two spellings and second
+names, and the gateway shares it, so it would have to be written again. And the words would still be a person's.
+
+**Tests.** 25 new ones in `test_apidocs_spec.py`, and six in `test_gateway_front.py` for the same refusals through the gateway. 23 deliberate mistakes were each noticed. In a
+browser the page was looked at before and after. An older test in `test_trace_messages.py` held one phrase about one event, and failed on the new text. It is gone, because the
+new one holds every event. The full suite: 7,935 passed, 0 failed.

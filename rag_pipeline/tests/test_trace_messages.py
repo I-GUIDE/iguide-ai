@@ -128,16 +128,6 @@ def test_the_decision_event_is_forwarded_to_clients():
     assert '"decision",' in block[:800]
 
 
-def test_the_node_frame_is_documented():
-    """It carries most of the progress text, and the streaming example never mentioned it — a
-    client written from these docs drops that text into its default branch."""
-    import pathlib
-
-    src = pathlib.Path("api/server.py").read_text()
-    assert "- `node`: graph node lifecycle" in src
-    assert "event: node" in src
-
-
 def test_no_ascii_ellipsis_is_left_in_a_status_string():
     import pathlib
 

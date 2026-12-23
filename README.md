@@ -103,7 +103,7 @@ the agent's own knowledge base. For the gateway, see [section 8 of docs/DEPLOYME
 
 ## API
 
-The server describes all of its routes at `/apidocs/`. The main ones:
+The server describes its API at `/apidocs/`, except the routes that only its own page uses. The main ones:
 
 | Endpoint | Method | What it does |
 |----------|--------|--------------|

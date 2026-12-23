@@ -317,14 +317,54 @@ def make_blueprint() -> Blueprint:
 
     @bp.route("/agent/chat/turns/<key>/events", methods=["GET"])
     def turn_events(key: str):
-        """The events of one of the caller's turns after number ``after`` (all of them by default), then those
-        that follow until it ends: the stream that ``POST /agent/chat/stream`` with this ``turnKey`` began."""
+        """Go on reading a turn that was begun earlier.
+
+        This is the stream that `POST /agent/chat/stream` began for a request with a `turnKey`: first the events
+        that there are after the one numbered `after`, then those that follow until the turn ends. The comment
+        `: end` comes last. Without it the connection was cut on the way, so ask again, from the last number that
+        arrived. A turn is kept for seven days, or until its conversation is deleted.
+        ---
+        tags:
+          - Agent Chat
+        produces:
+          - text/event-stream
+        parameters:
+          - in: path
+            name: key
+            type: string
+            required: true
+            description: The request's `turnKey`.
+          - in: query
+            name: after
+            type: integer
+            description: The number (`id`) of the last event that the client has. Without it, all of them come.
+        responses:
+          200:
+            description: The turn's events, each with its number.
+          404:
+            description: The caller has no such turn (`no_such_turn`).
+        """
         user, refusal = _caller()
         return refusal or reading(key, user, request.args.get("after", 0, type=int))
 
     @bp.route("/agent/chat/turns", methods=["GET"])
     def turn_states():
-        """``{turns: {<key>: running | ended | cut}}`` for the ``keys`` (comma-separated) that are the caller's."""
+        """Say which of the caller's turns run and which have ended.
+        ---
+        tags:
+          - Agent Chat
+        parameters:
+          - in: query
+            name: keys
+            type: string
+            required: true
+            description: The `turnKey`s to ask about, at most 50, separated by commas.
+        responses:
+          200:
+            description: >-
+              `{turns: {<key>: state}}`, where a state is `running`, `ended`, or `cut` by a restart of the
+              server. A key that names no turn of the caller's is left out.
+        """
         user, refusal = _caller()
         if refusal:
             return refusal

@@ -202,6 +202,33 @@ def test_front_refuses_exactly_as_the_agent_does(front, env):
     assert r.status_code == 403 and r.get_json() == {"error": "Forbidden: invalid API key."}
 
 
+@pytest.mark.parametrize("body", ["", "userQuery=hi", "[1]", "null"])
+def test_front_refuses_a_body_that_is_no_json_object_as_the_agent_does(front, env, body):
+    client, fake = front
+    env.setenv("AGENT_MODE", "local")
+    theirs = server.app.test_client()
+    answers = [c.post("/agent/chat/stream", data=body, content_type="application/json") for c in (client, theirs)]
+    assert [a.status_code for a in answers] == [400, 400]
+    assert answers[0].get_json() == answers[1].get_json() and "JSON object" in answers[0].get_json()["error"]
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("storage", ["", "1"])
+def test_a_field_that_the_agent_refuses_is_refused_through_the_front(front, env, storage):
+    """The front leaves such a request to the agent, and passes its answer on with the status. The turn did
+    not begin, so its key names none."""
+    client, _ = front
+    env.setenv("AGENT_MODE", "local")
+    env.setenv("AGENT_GATEWAY_STORAGE", storage)
+    agent = Flask("agent")
+    agent.register_blueprint(internal_routes.make_blueprint(server.agent_chat_stream))
+    env.setenv("AGENT_GATEWAY_AGENT_URL", _serve(agent))
+    key = "k" * 20 + (storage or "0")
+    answer = _stream(client, {"userQuery": "hi", "filePaths": ["crimes.csv"], "turnKey": key})
+    assert answer.status_code == 400 and "/agent/files/upload" in answer.get_json()["error"]
+    assert client.get(f"/agent/chat/turns?keys={key}").get_json() == {"turns": {}}
+
+
 def test_front_refuses_an_over_limit_user_before_the_agent(front, env):
     from agent_runtime import usage_limit
 
