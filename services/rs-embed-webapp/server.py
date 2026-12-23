@@ -871,7 +871,7 @@ async def api_predict_package(file: UploadFile = File(...)) -> Any:
         meta = _heads_meta()
         if not meta:
             return JSONResponse({"error": "no pretrained heads available"}, status_code=404)
-        z = np.load(io.BytesIO(await file.read()), allow_pickle=True)
+        z = np.load(io.BytesIO(await file.read()), allow_pickle=False)
         pooled = {
             k[len("pooled__") :]: np.asarray(z[k]) for k in z.files if k.startswith("pooled__")
         }

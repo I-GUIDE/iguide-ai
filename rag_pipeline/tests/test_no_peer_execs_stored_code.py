@@ -21,6 +21,9 @@ A name check alone would only stop this one function coming back, so there are t
   MCP server is unreachable. It must never import one whose tools exec stored code, whether by
   default or because a request's ``mcpModules`` named it, so the scan also runs over a request
   naming every MCP module there is.
+* **A stored file is not a program either.** A pickle runs code as it is opened, and two tools opened
+  them: a table for ``kb_select_rows`` and an embedding package for ``align_embedding_colors``. Whoever
+  made the file, a user or a run in the sandbox, had its code run in the agent's process (stage 371).
 
 The scan cannot see through an attribute call on an object it cannot type (``obj.run(src)``).
 The positive controls at the bottom pin what it DOES see, so an interpreter upgrade that renamed
@@ -28,6 +31,7 @@ an opcode cannot quietly turn every assertion above them into a pass.
 """
 from __future__ import annotations
 
+import ast
 import dis
 import functools
 import importlib
@@ -429,6 +433,120 @@ def test_the_dev_backend_still_runs_it_for_the_demo(monkeypatch):
     out = json.loads(kb_run_geofunction("blk_planted", "planted", '{"x": 41}'))
     assert out.get("result") == 42, out
     assert reads == ["blk_planted"]
+
+
+# ---------------------------------------------------------------------------------------------
+# A stored file is not a program either (stage 371)
+# ---------------------------------------------------------------------------------------------
+
+_PICKLE_MODULES = {"pickle", "_pickle", "cPickle", "dill", "cloudpickle", "joblib", "shelve", "marshal"}
+_PICKLE_CALLS = {"read_pickle", "torch.load", "yaml.load", "yaml.full_load", "yaml.unsafe_load"}
+
+
+def _opens_pickles(source: str) -> list:
+    """The lines of ``source`` that could open a pickle, or another format that builds any object it is told to."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            hit = any(alias.name.split(".")[0] in _PICKLE_MODULES for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            hit = (node.module or "").split(".")[0] in _PICKLE_MODULES or any(a.name in _PICKLE_CALLS for a in node.names)
+        elif isinstance(node, ast.Attribute):
+            hit = node.attr in _PICKLE_CALLS or ast.unparse(node) in _PICKLE_CALLS
+        else:
+            hit = (isinstance(node, ast.keyword) and node.arg == "allow_pickle"
+                   and not (isinstance(node.value, ast.Constant) and node.value.value is False))
+        if hit:
+            found.append(node.lineno)
+    return sorted(found)
+
+
+def test_nothing_in_this_process_opens_a_pickle():
+    hits = {}
+    for top in ("agent_runtime", "api", "extractors", "gateway", "MCP_server", "metadata-extraction-server", "rag_pipeline"):
+        for path in sorted((REPO / top).rglob("*.py")):
+            if "tests" not in path.parts and (lines := _opens_pickles(path.read_text(encoding="utf-8"))):
+                hits[str(path.relative_to(REPO))] = lines
+    assert not hits, ("opening a pickle runs the code in it, and here that would be the agent's own process. Read it with "
+                      f"execute_code, in the sandbox: {hits}")
+
+
+@pytest.mark.parametrize("line", [
+    "import pickle", "import joblib as j", "from pickle import load", "from pandas import read_pickle", "pd.read_pickle(path)",
+    "np.load(path, allow_pickle=True)", "np.load(path, allow_pickle=trusted)", "torch.load(path)", "yaml.load(text, Loader=L)"])
+def test_the_pickle_scan_sees(line):
+    assert _opens_pickles(f"import json\n{line}\n") == [2]
+
+
+@pytest.mark.parametrize("line", ["np.load(path)", "np.load(path, allow_pickle=False)", "json.load(file)", "yaml.safe_load(text)"])
+def test_the_pickle_scan_leaves_alone(line):
+    assert _opens_pickles(line) == []
+
+
+def test_the_embedding_service_does_not_open_an_uploaded_pickle():
+    """The host's copy of this file is changed by hand, and this one is taken from it again now and then."""
+    tree = ast.parse((REPO / "services/rs-embed-webapp/server.py").read_text(encoding="utf-8"))
+    route = next(node for node in ast.walk(tree) if getattr(node, "name", "") == "api_predict_package")
+    assert "np.load(" in ast.unparse(route) and _opens_pickles(ast.unparse(route)) == []
+
+
+@pytest.fixture()
+def stored(monkeypatch, tmp_path):
+    """Puts a file that ``write`` makes into a store of its own, and gives its id."""
+    from agent_runtime.file_store import create_output_file_from_path
+
+    monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
+
+    def store(name, write):
+        write(tmp_path / name)
+        return create_output_file_from_path(tmp_path / name, filename=name)["file_id"]
+
+    return store
+
+
+@pytest.mark.parametrize("name", ["table.pkl", "table.PKL", "table.pickle"])
+def test_a_pickled_table_is_refused_with_the_way_out(stored, name):
+    import pandas as pd
+
+    from extractors.geo_handles import kb_select_rows
+
+    file_id = stored(name, pd.DataFrame({"kind": ["a", "b"]}).to_pickle)
+    said = json.loads(kb_select_rows(file_id, "kind", "a"))
+    assert "file_id" not in said and "execute_code" in said["error"] and "Parquet" in said["error"], said
+
+
+def test_an_embedding_package_with_a_pickled_grid_is_refused(stored):
+    """A package's arrays are numbers. One of Python objects is stored as a pickle, whatever the objects are."""
+    import numpy as np
+
+    from agent_runtime.rs_embed_tools import make_rs_embed_tools
+
+    def package(kind):
+        grid = np.arange(6 * 8 * 8, dtype=np.float32).reshape(6, 8, 8).astype(kind)
+        return lambda path: np.savez(path, grid__gse=grid, meta=np.array("{}"))
+
+    align = {tool.name: tool for tool in make_rs_embed_tools()}["align_embedding_colors"].func
+    said = json.loads(align(file_ids=[stored("a.npz", package(object)), stored("b.npz", package(object))]))
+    assert not said["ok"] and "allow_pickle=False" in json.dumps(said), said
+    numbers = json.loads(align(file_ids=[stored("c.npz", package(np.float32)), stored("d.npz", package(np.float32))]))
+    assert "allow_pickle" not in json.dumps(numbers), numbers
+
+
+def test_a_table_that_parquet_has_no_type_for_is_written_as_text(stored):
+    """It was written as a pickle, which no other tool could open."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from agent_runtime.file_store import resolve_file_id
+    from extractors.geo_handles import read_geodata, write_geodata
+
+    mixed = gpd.GeoDataFrame({"n": [1, 2, 3], "code": [7, "B7", None]}, geometry=[Point(x, 0) for x in range(3)], crs="EPSG:4326")
+    file_id = write_geodata(mixed, "mixed")
+    back = read_geodata(file_id)
+    assert resolve_file_id(file_id).suffix == ".parquet"
+    assert list(back["n"]) == [1, 2, 3] and list(back["code"][:2]) == ["7", "B7"] and back["code"].isna()[2]
+    assert back.crs.to_epsg() == 4326 and list(back.geometry.x) == [0, 1, 2]
+    assert list(mixed["code"]) == [7, "B7", None]                 # the caller's own table stays as it was
 
 
 # ---------------------------------------------------------------------------------------------

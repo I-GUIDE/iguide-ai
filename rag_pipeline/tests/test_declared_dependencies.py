@@ -3,7 +3,7 @@
 None of these is imported at module scope, and two are never imported by name at all: pandas
 and geopandas load pyarrow inside to_parquet/read_parquet, and pandas loads openpyxl inside
 read_excel, where an import grep cannot see either. The code around each one degrades instead
-of raising. write_geodata falls back to a pickle no other tool can open, publication_extractor
+of raising. write_geodata fell back to a pickle no other tool could open, publication_extractor
 reads a PDF as empty text, data_extractor returns a "reader unavailable" note, and
 choropleth_image draws a continuous ramp in place of the scheme it was asked for. So the suite
 passed on every machine that happened to have them, while the deployed image, which installs
@@ -31,7 +31,7 @@ def store(monkeypatch, tmp_path):
 
 # --- pyarrow -------------------------------------------------------------------------------
 
-def test_geo_handles_pass_frames_as_geoparquet_not_the_pickle_fallback(store):
+def test_geo_handles_pass_frames_as_geoparquet(store):
     import geopandas as gpd
     from shapely.geometry import Point
 
@@ -40,8 +40,7 @@ def test_geo_handles_pass_frames_as_geoparquet_not_the_pickle_fallback(store):
 
     gdf = gpd.GeoDataFrame({"v": [1, 2]}, geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:4326")
     fid = write_geodata(gdf, "pts")
-    # Without pyarrow this silently becomes pts.pkl, which only read_geodata can open: not
-    # inspect_vector, not add_map_layer, not the sandbox.
+    # Without pyarrow this used to become pts.pkl, which only read_geodata could open.
     assert resolve_file_id(fid).suffix == ".parquet"
     back = read_geodata(fid)
     assert list(back["v"]) == [1, 2] and back.crs.to_epsg() == 4326

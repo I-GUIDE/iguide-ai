@@ -393,6 +393,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 368 | [Code with a network runs on JupyterHub only](#stage-368) | 2026-12-23 | Notebook kernels, package installs and network access were each built twice, in the sandbox and for JupyterHub. In a release the sandbox has no network now, and a test holds that. The one step that has one, for installing packages, sees none of the user's files and runs nothing of a package. Code that looks for a network is told that there is none, and the agent may propose the run on the user's JupyterHub, where the user approves it. Whoever the hub does not let in works in the sandbox |
 | 369 | [Every tool call is put to the guards, and an edit stays with its message](#stage-369) | 2026-12-23 | Reading the changed files for their reviewers found faults on both sides. In the agent, the calls made to answer "what can you do?" were put to no guard, and that answer named 22 tools that a client without a map does not have. On the page, an edit that was open while the user went to another conversation cut that one at the same place |
 | 370 | [QGIS works in a container of its own](#stage-370) | 2026-12-23 | QGIS was a child of the agent's process, with the agent's disk, network and settings, and some of its algorithms run Python, make web requests or read settings. Each call works in a container without a network now, on copies of the files it names, and what it makes becomes stored files. On the way: a buffer in metres was made in the UTM zone of Illinois wherever the data lay, so 500 m were 445 m in San Francisco. It is made in the layer's own zone now |
+| 371 | [Opening a stored file runs no code](#stage-371) | 2026-12-23 | A pickle runs code as it is opened, and two tools opened them in the agent's process: `kb_select_rows` a stored table, and `align_embedding_colors` an embedding package. A file that a user uploaded, or that sandboxed code saved, could so run code outside the sandbox. Neither opens one now, and a test reads all of the agent's code for it |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31781,7 +31782,7 @@ asks once a second whether it has ended.
 
 - Every file is copied in, so a large raster takes its time and its space in the work folder while the call runs.
 - The refusals of stage 194 stay for what they say: they name the tool that fetches the data. Nothing depends on them any more.
-- The other tools that take a file still take a path on the agent's disk. That is the next stage.
+- The other tools that take a file still take a path on the agent's disk. That is [stage 372](#stage-372).
 - On a developer's machine QGIS can do whatever the developer can.
 
 **Ways not taken.** Links in the folder in place of copies: an algorithm that edits its input would again change the stored file. QGIS in the code sandbox's image:
@@ -31792,3 +31793,29 @@ carry state from one user to the next.
 `test_qgis_headless_tools.py` is rewritten: its stand-in for QGIS fails as the real one does, and its help texts are QGIS's own, recorded. The tools were also run with
 the real QGIS 3.40 in the agent's image, started by the agent, by the code execution service and as a child in local mode. Eighty-five
 mistakes were made on purpose, and each fails a test. Six had not at first, and have one now. Full suite: 7,765 passed, 51 skipped, 0 failed.
+
+## Stage 371 — Opening a stored file runs no code {#stage-371}
+
+**Why.** A pickle is Python's own format for saving objects, and opening one runs the code that it carries. Two tools opened them in the agent's process.
+`kb_select_rows` read a stored table whose name ends in `.pkl`. `align_embedding_colors` allowed Python objects among the arrays of an embedding package. Both take
+any file that the caller may read. So a file that a user uploaded, or that sandboxed code had saved, could have its code run outside the sandbox, beside the
+agent's keys. Both are older than this branch. They came up while a test was written that hands every tool a file (the next stage).
+
+**Neither opens one now.** A pickled table is refused, and the refusal says what to do: read it with `execute_code`, which runs in the sandbox, and save the table
+as Parquet. An embedding package holds numbers, so a real one opens as before. The reader beside it, for predictions, never allowed objects, and its comment
+gives this very reason.
+
+**The tools wrote pickles too.** Where Parquet refused a table, `write_geodata` saved a pickle, which no other tool could open. The usual cause is a column that
+mixes text and numbers. Such a column is written as text now, and the file is Parquet.
+
+**It cannot come back unseen.** `test_no_peer_execs_stored_code.py` already held that no tool runs stored source. It now also reads all the code that runs in the
+agent, the gateway and the MCP server, and fails on a line that could open a pickle.
+
+**What it leaves.** The embedding service had the same line for an uploaded package. The host runs its own copy of `services/rs-embed-webapp/server.py`, which is
+changed by hand, so this has to be changed there as well. The agent sends that route numbers only. A table that Parquet cannot hold as text either, for instance
+one with two columns of the same name, is answered as text and not saved.
+
+**Ways not taken.** Checking what a pickle holds before it is opened: such a list has to know every class of pandas and numpy that is safe, and a table has formats
+that hold data and nothing else.
+
+**Tests.** Nine deliberate mistakes each fail one. Full suite: 7,785 passed, 51 skipped, none failed.

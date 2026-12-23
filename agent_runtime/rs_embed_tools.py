@@ -1219,7 +1219,7 @@ def make_rs_embed_tools(default_input_file_ids: Optional[List[str]] = None) -> L
         loaded, problems = [], []
         for fid in ids:
             try:
-                with np.load(resolve_file_id(fid), allow_pickle=True) as z:
+                with np.load(resolve_file_id(fid), allow_pickle=False) as z:  # see read_manifest
                     keys = [k for k in z.files if k.startswith("grid__")]
                     entry = {"file_id": fid,
                              "grids": {k[len("grid__"):]: np.asarray(z[k], dtype=np.float32)

@@ -1020,6 +1020,9 @@ Some of its algorithms run Python or make web requests, so it must not run besid
 - The tests use the stand-in of `rag_pipeline/tests/qgis_stand_in.py`. What only QGIS itself can show, such as how it
   names an output, has to be tried with the agent's image.
 
+**Nothing in the agent's process opens a pickle** (stage 371), because opening one runs the code in it, whoever made
+the file. `test_no_peer_execs_stored_code.py` reads the source for it. Such a file is read with `execute_code`.
+
 **Children start through `agent_runtime.fork_safe.run`, never `subprocess` directly.** On macOS,
 once the agent process has reprojected anything, a `fork()` of it can die before `exec`: PROJ's
 fork handler closes its proj.db handle in the child, Apple's SQLite reports the failed close

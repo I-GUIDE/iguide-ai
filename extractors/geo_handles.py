@@ -1,7 +1,7 @@
 """Geodata file-handle adapter — pass (Geo)DataFrames between tool calls as file_ids.
 
 Spatial functions can't exchange in-memory GeoDataFrames through JSON tool calls. This
-adapter persists each (Geo)DataFrame to a file (GeoParquet, pickle fallback) registered
+adapter persists each (Geo)DataFrame to a GeoParquet file registered
 in the agent file store, and passes the **file_id** instead. ``make_file_handle_tool``
 wraps an extracted function into a tool whose (Geo)DataFrame parameters become file_ids
 (inferred from type hints), scalars pass through, a (Geo)DataFrame return is written to a
@@ -36,24 +36,28 @@ def _is_frame_type(ann: Any) -> bool:
 
 
 def write_geodata(obj: Any, name: str) -> str:
-    """Persist a (Geo)DataFrame to a file and return its file_id (GeoParquet; pickle fallback)."""
-    tmp = Path(tempfile.mkdtemp(prefix="geohandle_"))
-    parquet = tmp / f"{name}.parquet"
+    """Persist a (Geo)DataFrame to a GeoParquet file and return its file_id. Parquet has no type for a column
+    that mixes text and numbers, so such a column is written as text."""
+    parquet = Path(tempfile.mkdtemp(prefix="geohandle_")) / f"{name}.parquet"
     try:
         obj.to_parquet(parquet)          # GeoParquet for GeoDataFrame, parquet for DataFrame
-        return create_output_file_from_path(parquet, filename=parquet.name)["file_id"]
     except Exception:
-        pkl = tmp / f"{name}.pkl"
-        obj.to_pickle(pkl)
-        return create_output_file_from_path(pkl, filename=pkl.name)["file_id"]
+        obj = obj.copy()
+        for column in obj.columns[obj.dtypes == object]:
+            obj[column] = obj[column].map(str, na_action="ignore")
+        obj.to_parquet(parquet)
+    return create_output_file_from_path(parquet, filename=parquet.name)["file_id"]
 
 
 def read_geodata(file_id: str) -> Any:
-    """Load a (Geo)DataFrame from a file_id."""
+    """Load a (Geo)DataFrame from a file_id.
+
+    Never from a pickle: opening one runs the code that it carries, and here that would be in the agent's own
+    process, whoever made the file (stage 371)."""
     path = resolve_file_id(file_id)
-    if str(path).endswith(".pkl"):
-        import pandas as pd
-        return pd.read_pickle(path)
+    if path.suffix.lower() in {".pkl", ".pickle"}:
+        raise ValueError("a pickle is not opened here, because opening one runs the code in it. Read it with "
+                         "execute_code and save the table as Parquet")
     try:
         import geopandas as gpd
         return gpd.read_parquet(path)    # geometry-aware

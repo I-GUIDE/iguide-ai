@@ -43,6 +43,10 @@ scp <vm>:/home/exouser/Documents/rs-embed/examples/webapp/server.py services/rs-
 
 and check the sha against the host before assuming the tree matches what is running.
 
+**One line here is newer than the snapshot** (stage 371): `api_predict_package` opens the uploaded package with
+`allow_pickle=False`, because a package that holds Python objects runs their code as it is opened. Change that line on the
+host too. `rag_pipeline/tests/test_no_peer_execs_stored_code.py` fails if a new snapshot brings the old one back.
+
 ## Routes it serves
 
 `/api/models` `/api/preview` `/api/embed` `/api/segment` `/api/change` `/api/similarity`
