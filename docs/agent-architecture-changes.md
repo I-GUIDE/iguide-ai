@@ -440,6 +440,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 407 | [In a change's history, a file folds by itself](#stage-407) | 2026-12-24 | Folding a file that was opened in an admin run's history folded the whole history |
 | 408 | [Admin mode works on how the page looks, and shows it](#stage-408) | 2026-12-24 | The engine of admin mode kept pictures of the page that it never saw. The admin found them in the steps of its work, and never the page as it was |
 | 409 | [The engine is told when few steps are left; nine of nine seeded runs pass](#stage-409) | 2026-12-24 | The first pass rate over repeated runs: three tasks, three times each, all passed. Four runs used all their steps and ended without a try of the change and without a report |
+| 410 | [The tracts of a county come without its outline, and the tool says so](#stage-410) | 2026-12-24 | On the prototype an answer said that a county's outline was drawn beside its tracts. The tool's result named the county and never said what the layer holds |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -33706,3 +33707,16 @@ call is answered from the record without its tool. The limit is what it was, and
 its own now, as the others do.
 
 **Tests.** `test_admin_ask.py` (+2). 6 deliberate mistakes, each noticed. Full suite: 8,722 passed, 0 failed.
+
+## Stage 410 — The tracts of a county come without its outline, and the tool says so {#stage-410}
+
+**Why.** After the prototype's update of 24 December the server session asked for the boundary of Champaign County with its census tracts. The map had one layer, the 48 tracts.
+The answer said that the county's outline was drawn too. `admin_boundary` with `subdivide` draws what lies inside the county and not the county, but its result names the county
+under `matched` and only its description says that the outline is left out.
+
+**Change.** Such a result carries `drawn`: "the tracts only: the outline of Champaign County is not in this layer. The same call without subdivide draws it." So the model can
+draw both, or say what is there. Nothing checks an answer for which layers it names. The rule after the answer knows only whether a layer was delivered.
+
+**What it leaves.** Not run with the real model yet.
+
+**Tests.** `test_admin_boundary.py`, in the test of the tracts. Full suite: 8,722 passed, 0 failed.

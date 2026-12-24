@@ -149,6 +149,10 @@ def test_subdivide_returns_the_tracts_inside_the_county(tool, monkeypatch):
     assert out["ok"] and out["feature_count"] == 12
     assert out["zone_id_field"] == "GEOID"
     assert out["geoids"][0] == "17019000100"
+    # Stage 410: the result names the county, and an answer said that its outline was drawn as well.
+    assert out["drawn"].startswith("the tracts only: the outline of Champaign County is not in this layer")
+    assert "drawn" not in call(tool, area="Champaign", state="IL")
+    seen.pop()
     # scoped by the resolved county's own FIPS, not by re-matching the name
     assert "STATE='17'" in seen[-1][1] and "COUNTY='019'" in seen[-1][1]
     # A sweep of a whole county is a large one; say so while a smaller one can still be chosen.

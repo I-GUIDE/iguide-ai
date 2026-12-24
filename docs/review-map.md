@@ -1,6 +1,6 @@
 # Reviewing the development branch
 
-The branch `dsh` is to be merged into `dev` for release 1.0. It holds 499 commits and changes 837 files, so it
+The branch `dsh` is to be merged into `dev` for release 1.0. It holds 500 commits and changes 837 files, so it
 is reviewed by risk (decided on 22 December 2026): first the code that was there before and has changed, then the new
 code that holds keys, runs code or reaches outside, then admin mode, then everything else.
 
@@ -10,13 +10,13 @@ one section.
 
 | Part | Section | Files | Lines |
 |---|---|---|---|
-| **1.** What was there before and has changed | [1.1 The agent](#11-the-agent) | 57 | +4,771 −3,228 |
+| **1.** What was there before and has changed | [1.1 The agent](#11-the-agent) | 57 | +4,775 −3,228 |
 |  | [1.2 The server](#12-the-server) | 1 | +751 −1,495 |
 |  | [1.3 The page](#13-the-page) | 45 | +2,962 −1,912 |
 |  | [1.4 Search, extraction, embeddings, the MCP server](#14-search-extraction-embeddings-the-mcp-server) | 29 | +429 −114 |
 |  | [1.5 How it is run](#15-how-it-is-run) | 20 | +1,123 −92 |
 |  | [1.6 Moved out of the way: the CLI agents](#16-moved-out-of-the-way-the-cli-agents) | 7 | +28 −14 |
-|  | [1.7 Tests that were there and changed](#17-tests-that-were-there-and-changed) | 61 | +2,453 −999 |
+|  | [1.7 Tests that were there and changed](#17-tests-that-were-there-and-changed) | 61 | +2,457 −999 |
 | **2.** New: what holds keys, runs code or reaches outside | [2.1 The gateway's front](#21-the-gateways-front) | 17 | +3,203 |
 |  | [2.2 The gateway's three proxies](#22-the-gateways-three-proxies) | 17 | +1,893 |
 |  | [2.3 Where code runs](#23-where-code-runs) | 17 | +5,075 −684 |
@@ -32,10 +32,10 @@ one section.
 |  | [4.4 The page's new files](#44-the-pages-new-files) | 114 | +18,257 |
 |  | [4.5 Measurements and a comparison](#45-measurements-and-a-comparison) | 42 | +5,389 −36 |
 |  | [4.6 The other new tests](#46-the-other-new-tests) | 143 | +25,370 |
-|  | [4.7 Documents](#47-documents) | 21 | +26,689 −475 |
+|  | [4.7 Documents](#47-documents) | 21 | +26,703 −475 |
 |  | [4.8 Large jobs](#48-large-jobs) | 4 | +655 |
 
-Lines are counted at `de15ccd` (23 December 2026) against `dev` at `26f5b67`, which has not moved since the branch
+Lines are counted at `0c55c0c` (23 December 2026) against `dev` at `26f5b67`, which has not moved since the branch
 began. This file is not counted.
 
 ## Before you start
@@ -109,7 +109,7 @@ easiest to read.
 
 ### 1.1 The agent
 
-57 files, 4,771 lines added, 3,228 removed.
+57 files, 4,775 lines added, 3,228 removed.
 
 Three changes explain most of it. A turn runs in **one loop** instead of three agents (109, 167, 196). The tools come
 from **plugins**, which one registry holds, instead of lists written by hand (107). And every tool call takes **one
@@ -153,7 +153,7 @@ Paths are in `agent_runtime/`.
 | `langchain_granular_tools.py` | +64 −42 | How the QGIS tools are offered (370) |
 | `terrain_tools.py` | +296 −188 | Elevation, slope, flooding, zonal statistics. The slope at the edge of the data was wrong (374), a large raster took all memory (375), and one that is stored bottom row first was mirrored (376) |
 | `analysis_spatial_stats_tools.py`, `analysis_overlay_tools.py` | +250 −93 | Statistics and joins of large layers fit into the memory: they look first whether a result fits, and go over pairs in parts (383, 385) |
-| `rs_embed_zonal_worker.py`, `analysis_temporal_tools.py`, `admin_boundary_tools.py` | +56 −69 | Each zone gets its own pixels (386). Layers are written in parts (384) |
+| `rs_embed_zonal_worker.py`, `analysis_temporal_tools.py`, `admin_boundary_tools.py` | +60 −69 | Each zone gets its own pixels (386). Layers are written in parts (384) |
 | `fork_safe.py` | +27 −2 | `run_watched`: a child that ends with its turn or its time limit (383) |
 | `staging.py` | +115 −24 | Loading a dataset from a link: every address on the way is checked, and two files never share a name (401) |
 | `reference_checks.py` | +19 −11 | The second computation of a slope works on some rows at a time (375) |
@@ -365,7 +365,7 @@ Paths are in `experiments/cli_peers/`.
 
 ### 1.7 Tests that were there and changed
 
-61 files, 2,453 lines added, 999 removed.
+61 files, 2,457 lines added, 999 removed.
 
 When a test changes together with the code, the question is whether it still holds what it held. These are the
 reasons.
@@ -381,7 +381,7 @@ Paths are in `rag_pipeline/tests/`, except those that start with `tests/` or `MC
 |---|---|---|
 | `test_qgis_headless_tools.py`, `test_output_overwrite_scope.py`, `test_layer_identity_by_inputs.py`, `test_fork_safe.py` | +413 −400 | **QGIS runs in a container (370).** The tests have a stand-in for QGIS and look at what goes in and what comes out |
 | `test_path_and_id_scope.py`, `test_input_staging_names.py`, `test_analysis_aggregate_tools.py`, `test_analysis_overlay_tools.py`, `test_read_by_name_scope.py`, `test_file_id_named_in_code.py`, `test_filename_named_in_code.py`, `test_turn_efficiency.py` | +72 −120 | **A tool opens stored files only (372).** The tests store their files first. Cases of files outside the store are now refusals, or gone |
-| `test_supervisor_knows_its_peers.py`, `test_tool_set_gaps.py`, `test_admin_boundary.py`, `test_kb_ablation.py`, `test_method_library_tools.py`, `test_staging.py`, `test_evidence_consumers.py`, `test_capabilities.py`, `test_capability_agent.py` | +319 −330 | **The tools come from the registry (107, 171, 198, 202).** What used to read the source's text asks the registry |
+| `test_supervisor_knows_its_peers.py`, `test_tool_set_gaps.py`, `test_admin_boundary.py`, `test_kb_ablation.py`, `test_method_library_tools.py`, `test_staging.py`, `test_evidence_consumers.py`, `test_capabilities.py`, `test_capability_agent.py` | +323 −330 | **The tools come from the registry (107, 171, 198, 202).** What used to read the source's text asks the registry |
 | `test_supervisor_graph.py`, `test_action_ledger.py`, `test_audit_sees.py`, `test_trace_messages.py` | +141 −35 | **The nodes are functions of their own (196).** The tests look at the new place, and `test_action_ledger.py` has new cases (339) |
 | `test_validation_switch.py`, `test_session_memory.py`, `test_user_examples.py`, `test_code_execution.py`, `test_chat_only_mode.py`, `test_no_peer_execs_stored_code.py`, `test_declared_dependencies.py`, `test_apidocs_spec.py`, `tests/test_gis_harness.py`, `MCP_server/test_spatial_analysis_tools.py` | +583 −90 | **Changed on purpose.** Rules always check (344). Every finished turn is remembered (363). Sharing goes by one rule (367). Only ready-made packages are installed (368). The map's plugin sends the layers (138). No pickles (371). A file is downloaded before it is opened (373). The page about the API is compared with the code (378). The harness reads both loops (336) |
 | `test_untraceable_figures.py` | +31 | A number in `sleep(…)` is a time (326) |
@@ -937,7 +937,7 @@ Paths are in `rag_pipeline/tests/`, except those that start with `tests/`.
 
 ### 4.7 Documents
 
-21 files, 26,689 lines added, 475 removed.
+21 files, 26,703 lines added, 475 removed.
 
 ```bash
 git diff -M origin/dev...origin/dsh -- docs AGENTS.md README.md rag_pipeline/tests/README.md
@@ -946,7 +946,7 @@ git diff -M origin/dev...origin/dsh -- docs AGENTS.md README.md rag_pipeline/tes
 | File | Lines | What it is |
 |---|---|---|
 | `AGENTS.md` | +1,188 −125 | The rules that hold now. Read it before the code |
-| `docs/agent-architecture-changes.md` | +21,590 −7 | Each stage: why, what was measured, what was not done. To look things up in |
+| `docs/agent-architecture-changes.md` | +21,604 −7 | Each stage: why, what was measured, what was not done. To look things up in |
 | `docs/DEPLOYMENT.md` | +304 −1 | How to deploy, with the gateway, the hub and the GitHub App |
 | `docs/plugin-system-plan.md` | +2,037 | The plan that the plugins, create mode and admin mode were built from |
 | `docs/persistent-state.md` | +106 −16 | What is stored where, and what deletes it |
