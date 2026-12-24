@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8380 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8511 passed** in the first and **169 passed** in the second, **0 failed** (24 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1257,7 +1257,10 @@ one calls it, or the change is lost on the fourth day.
 **A kernel is somebody's** (stage 396). To make room, `live_kernels` ends a person's own idle kernel, or
 somebody else's that nobody used for five minutes, never one that runs a cell. Whatever ends a kernel
 without its user's word goes through `_take`, which keeps the reason for their next call. What a kernel
-sends is not trusted to be small: `PipeProcess` and `protocol.execute` each have their limit.
+sends is not trusted to be small: `PipeProcess` and `protocol.execute` each have their limit. What the page
+starts or asks by itself (a kernel for a notebook just opened, its state every five seconds) ends nobody's
+kernel (`ensure(evict=False)`) and takes no turn's place: its button says `"record": false`, for a call that
+only looks (stage 406).
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

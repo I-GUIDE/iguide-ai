@@ -43,13 +43,15 @@ Attach a `.ipynb` file, or ask for one: "Make a notebook that plots the populati
 | Run a cell | The arrow beside it |
 | Run everything from the top | **Run all**. It restarts the kernel first |
 | Change a cell | Double-click it, then **Save** or Ctrl+Enter (⌘+Enter on a Mac) |
+| Add a cell | Point between two cells, then **+ Code** or **+ Markdown** |
+| Move, copy or delete a cell | Right-click it |
 | Ask about a cell | Click it, or shift-click for several, and write in the chat. **Clear** ends the selection |
 | Stop a cell that takes too long | **Interrupt the running cell** |
 | Take the notebook with you | **Download the notebook with its outputs** |
 
 Good to know:
 
-- **Variables live in the kernel, and the kernel ends.** It ends after half an hour without use, or when you start more notebooks than you may have running, which is two in most deployments. The cells and their outputs stay. Run the notebook again to have the variables back.
+- **Variables live in the kernel, and the kernel ends.** The kernel starts when you open the notebook, and the label at the top says whether it is busy. It ends after half an hour without use, or when you start more notebooks than you may have running, which is two in most deployments. The cells and their outputs stay. Run the notebook again to have the variables back.
 - **Your changes are kept** with the conversation's files, and go when you delete those. The file that you attached is not changed.
 - **Code has no internet access.** Ask the agent to get the data first; it can load data from the platform and from a list of public sources. Packages are installed for you when a cell imports them or has a `%pip install` line.
 - **A cell stops** when it prints more than 20 MB. Print a summary and write the data to a file.

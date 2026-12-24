@@ -282,6 +282,16 @@ def test_what_it_wrote_and_could_not_be_copied_back_is_an_error(env, monkeypatch
     got = hub_plugins.run("print(1)", [], [], SESSION, "t", 10, hub=hub)
     assert "could not be copied back" in got.error and "403" in got.error
 
+    hub = ShellHub(env.tmp)                       # nor one file whose copy fails (stage 406)
+    monkeypatch.setattr(hub_plugins, "shell", lambda h, cmd, cwd, secs, **kw: hub.shell(cmd, cwd, secs))
+
+    def full(path, dest):
+        raise HubError("the agent's disk is full")
+
+    hub.download = full
+    got = hub_plugins.run("open('made.csv', 'w').write('a')", [], [], SESSION, "t", 10, hub=hub)
+    assert "made.csv: the agent's disk is full" in got.error
+
 
 def test_a_hub_that_cannot_be_reached_is_an_error_result_not_a_crash(monkeypatch):
     def refuse():

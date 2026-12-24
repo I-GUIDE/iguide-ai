@@ -436,6 +436,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 403 | [A search whose server is down says so, and is not offered](#stage-403) | 2026-12-23 | With the search server down, every search of the knowledge base answered "0 results", which the model reads as "the platform has nothing on this" |
 | 404 | [What a user's guard costs, and nothing of it is stored](#stage-404) | 2026-12-23 | Each guarded call left the guard's program as a file among the user's own, which counts towards their room; the added time had never been measured |
 | 405 | [One command tries every tool on a server](#stage-405) | 2026-12-23 | The plan wants every analysis tool to have passed one live call on staging, and nothing made those calls; trying them here showed three tools that failed without a word the model can use |
+| 406 | [Seven pull requests of the prototype come together with dsh](#stage-406) | 2026-12-24 | The prototype server ran work (stages 325 to 328, 332, 334, 335) that dsh did not have, so moving the server to dsh would have taken features away |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -33583,3 +33584,44 @@ no service, so CI calls those tools with every change.
 run on staging shows whether they are right as well. It has to be run there by someone with access to the server.
 
 **Tests.** `test_tool_check.py` (10). All 14 deliberate mistakes are noticed. Full suite: 8,571 passed, 0 failed.
+
+## Stage 406 — Seven pull requests of the prototype come together with dsh {#stage-406}
+
+**Why.** The prototype server ran a build of its own, with pull requests that were made for it and never merged into `dsh`. Moving it to `dsh` as it was would have taken away
+what people use there: 50 attached files in a run, transfers of up to 5 GB, the kernel's state in the notebook pane. So 197 (stage 325), 198 (326), 199 (327), 200 (328), 201
+(332), 203 (334) and 204 (335) were merged. Each keeps its section; this one says what changed so that they fit what `dsh` had gained since.
+
+**The kernel's state, and a run seen cell by cell (325, 328).**
+
+- A kernel that the pane starts when a notebook is opened takes one of its owner's places, as any other (stage 396). It ends nobody's kernel to make room (`ensure(evict=False)`).
+The pane then says that there is no room, and the first cell that is run makes some. - The pane asks for the kernel's state every five seconds. Such a press would have taken one
+of the eight places for turns (stage 392), so an open notebook could have held up somebody's question. A button that only looks (`record: false`) takes none. Only a plugin of the
+deployment can declare one that is treated so (`panel_run.only_looks`). - Only the notebook tab in front starts a kernel and asks for its state. One notebook can be open in two
+tabs, and each of them asked; every notebook that the agent opened behind the map took one of the person's two kernels. - What a cell prints while it runs is sent as it comes,
+and kept in the turn's log (stage 361). A cell that prints without end would have filled it, so one call sends at most 4 MB that way, and 20,000 characters of one text. The
+result that the cell ends with is as before. - A kernel started by the pane was no news to the agent, which then relied on variables of an earlier one. The first run in it says
+now that it is new, and why the last one ended. - Where the hub does not let a person in, the pane's kernel starts in the sandbox (stage 368).
+
+**A command in a named kernel (326).** The question names the kernel as it names a folder, and shows the whole command (stage 363).
+
+**Code runs that bypass answers (332).** This met a later decision: a run on the hub that the agent proposes by itself is the user's alone to answer (stage 368). So bypass
+answers only where the user has put the conversation's code on the hub, and only for a program that its check passes. The check reads as much as a question shows, 20,000
+characters.
+
+**Files for a run (334).** Merged as it was. The lookup is stage 372's.
+
+**Large transfers (335).** Three things were added. Stop ends a transfer between two pieces, where it went on to its end, for minutes. An upload that ends early leaves nothing on
+the hub, since half a file under its own name passes for the whole one. And a user's tool that runs on the hub says which of its files could not be copied back.
+
+**Not merged.** Pull request 196 (stage 323, an approval that was not recognised) mends what stage 363 mended here in another way. Both causes that it names are covered: the
+reply is matched against the conversation's last turn, saved or not, and the note about attached files is taken off the reply first.
+
+**What it leaves.** A run on the hub sends its files again each time. A large result is stored twice on the agent's disk, once in the working folder and once among the user's
+files. No transfer was made to the platform's own hub here; a real Jupyter server on this machine stood in for it.
+
+**Tried in the browser,** on a local agent with a kernel and no model: a notebook is opened from the Tools tab, its label goes from starting to idle to busy and back, a cell
+runs, and the right-click menu moves a cell. The four `browser:*` checks pass.
+
+**Tests.** `test_real_jupyter_server.py` (9, one of them new) was run by hand with `jupyter_server` installed, because the image does not have it. New beside those of the pull
+requests: `test_kernel_chip.py`, `test_live_run.py`, `test_panel_run.py`, `test_code_check.py` and `test_hub_transfers.py` each hold one of the points above. All 13 deliberate
+mistakes are noticed. Full suite: 8,702 passed, 0 failed.

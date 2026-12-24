@@ -319,25 +319,27 @@ export function NotebookPane({ instance }: { instance?: string }) {
   // The kernel chip says what the kernel is doing. Opening a notebook starts its kernel, as
   // Jupyter does: once per notebook and hub kernel choice, so a kernel the idle reaper stopped,
   // or one that would not start, is not started again and again. While a kernel is up the chip
-  // asks how it is every few seconds (a run in progress also reports itself as it goes).
+  // asks how it is every few seconds (a run in progress also reports itself as it goes). Only the
+  // tab in front does either: a person has few kernels, and a notebook may be open in two tabs.
+  const front = shell.mainKey === self;
   const shownBook = open ? books[open] : undefined;
   const kernelState = shownBook?.kernel?.state ?? 'none';
   const choice = kernels && kernels.path === open ? kernels.kernel : '';
   const startedFor = useRef(new Set<string>());
   useEffect(() => {
-    if (!open || !shownBook || !shell.live || kernelState !== 'none' || !toolControl(panel, 'Start kernel')) return;
+    if (!front || !open || !shownBook || !shell.live || kernelState !== 'none' || !toolControl(panel, 'Start kernel')) return;
     const key = `${open}|${choice}`;
     if (startedFor.current.has(key)) return;
     startedFor.current.add(key);
     void kernelCall(shell, open, 'Start kernel');
-  }, [open, !!shownBook, shell.live, kernelState, panel, choice]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [front, open, !!shownBook, shell.live, kernelState, panel, choice]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!open || !shell.live || kernelState === 'none' || !toolControl(panel, 'Kernel status')) return;
+    if (!front || !open || !shell.live || kernelState === 'none' || !toolControl(panel, 'Kernel status')) return;
     const timer = setInterval(() => {
       if (!document.hidden && nbStore.get().running === null) void kernelCall(shell, open, 'Kernel status');
     }, KERNEL_POLL_MS);
     return () => clearInterval(timer);
-  }, [open, shell.live, kernelState === 'none', panel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [front, open, shell.live, kernelState === 'none', panel]); // eslint-disable-line react-hooks/exhaustive-deps
   // The cell a run is on stays in view as the run moves down the notebook (stage 328), unless the
   // user is typing in a cell.
   const runCell = shownBook?.kernel?.activity === 'busy' ? shownBook.kernel.cell : undefined;

@@ -1,6 +1,6 @@
 # Reviewing the development branch
 
-The branch `dsh` is to be merged into `dev` for release 1.0. It holds 480 commits and changes 823 files, so it
+The branch `dsh` is to be merged into `dev` for release 1.0. It holds 496 commits and changes 835 files, so it
 is reviewed by risk (decided on 22 December 2026): first the code that was there before and has changed, then the new
 code that holds keys, runs code or reaches outside, then admin mode, then everything else.
 
@@ -10,32 +10,32 @@ one section.
 
 | Part | Section | Files | Lines |
 |---|---|---|---|
-| **1.** What was there before and has changed | [1.1 The agent](#11-the-agent) | 55 | +4,703 −3,216 |
-|  | [1.2 The server](#12-the-server) | 1 | +748 −1,495 |
-|  | [1.3 The page](#13-the-page) | 45 | +2,875 −1,909 |
+| **1.** What was there before and has changed | [1.1 The agent](#11-the-agent) | 57 | +4,771 −3,228 |
+|  | [1.2 The server](#12-the-server) | 1 | +751 −1,495 |
+|  | [1.3 The page](#13-the-page) | 45 | +2,953 −1,912 |
 |  | [1.4 Search, extraction, embeddings, the MCP server](#14-search-extraction-embeddings-the-mcp-server) | 29 | +429 −114 |
 |  | [1.5 How it is run](#15-how-it-is-run) | 20 | +1,121 −92 |
 |  | [1.6 Moved out of the way: the CLI agents](#16-moved-out-of-the-way-the-cli-agents) | 7 | +28 −14 |
-|  | [1.7 Tests that were there and changed](#17-tests-that-were-there-and-changed) | 60 | +2,422 −999 |
+|  | [1.7 Tests that were there and changed](#17-tests-that-were-there-and-changed) | 61 | +2,453 −999 |
 | **2.** New: what holds keys, runs code or reaches outside | [2.1 The gateway's front](#21-the-gateways-front) | 17 | +3,203 |
 |  | [2.2 The gateway's three proxies](#22-the-gateways-three-proxies) | 17 | +1,893 |
-|  | [2.3 Where code runs](#23-where-code-runs) | 17 | +5,011 −684 |
+|  | [2.3 Where code runs](#23-where-code-runs) | 17 | +5,075 −684 |
 |  | [2.4 A network for code (off in every release)](#24-a-network-for-code-off-in-every-release) | 13 | +2,205 |
-|  | [2.5 The user's JupyterHub](#25-the-users-jupyterhub) | 16 | +3,844 |
-|  | [2.6 The tests of Part 2](#26-the-tests-of-part-2) | 54 | +14,454 |
+|  | [2.5 The user's JupyterHub](#25-the-users-jupyterhub) | 17 | +4,514 |
+|  | [2.6 The tests of Part 2](#26-the-tests-of-part-2) | 56 | +15,023 |
 | **3.** New: admin mode | [3.1 The server's side](#31-the-servers-side) | 18 | +8,898 |
 |  | [3.2 The page](#32-the-page) | 22 | +2,970 |
 |  | [3.3 Its tests and measurements](#33-its-tests-and-measurements) | 22 | +8,931 |
-| **4.** New: everything else | [4.1 Plugins](#41-plugins) | 34 | +8,066 |
+| **4.** New: everything else | [4.1 Plugins](#41-plugins) | 34 | +8,411 |
 |  | [4.2 The loop and what a conversation keeps](#42-the-loop-and-what-a-conversation-keeps) | 12 | +4,934 |
 |  | [4.3 What people make and share](#43-what-people-make-and-share) | 46 | +6,193 −18 |
-|  | [4.4 The page's new files](#44-the-pages-new-files) | 110 | +17,410 |
+|  | [4.4 The page's new files](#44-the-pages-new-files) | 113 | +18,165 |
 |  | [4.5 Measurements and a comparison](#45-measurements-and-a-comparison) | 42 | +5,389 −36 |
-|  | [4.6 The other new tests](#46-the-other-new-tests) | 140 | +24,668 |
-|  | [4.7 Documents](#47-documents) | 21 | +26,070 −475 |
+|  | [4.6 The other new tests](#46-the-other-new-tests) | 143 | +25,370 |
+|  | [4.7 Documents](#47-documents) | 21 | +26,597 −475 |
 |  | [4.8 Large jobs](#48-large-jobs) | 4 | +655 |
 
-Lines are counted at `442df67` (23 December 2026) against `dev` at `26f5b67`, which has not moved since the branch
+Lines are counted at `3599dc3` (23 December 2026) against `dev` at `26f5b67`, which has not moved since the branch
 began. This file is not counted.
 
 ## Before you start
@@ -109,7 +109,7 @@ easiest to read.
 
 ### 1.1 The agent
 
-55 files, 4,703 lines added, 3,216 removed.
+57 files, 4,771 lines added, 3,228 removed.
 
 Three changes explain most of it. A turn runs in **one loop** instead of three agents (109, 167, 196). The tools come
 from **plugins**, which one registry holds, instead of lists written by hand (107). And every tool call takes **one
@@ -145,7 +145,8 @@ Paths are in `agent_runtime/`.
 | `usage_limit.py` | +90 −17 | The daily limit is charged with each model call, across processes (G1). What is left can be asked (333) |
 | `model_pricing.py`, `lumen_coins.py`, `anvil_tool_probe.py`, `llm_timeout.py` | +73 −8 | What a call cost, and three helpers for the providers. They know the gateway now (G1) |
 | `file_store.py` | +232 −9 | The one lookup by which a tool opens a file: by id, filename or place in the store, after asking who the caller is (372) |
-| `langchain_exec_tools.py` | +46 −94 | `execute_code`: its inputs are stored files only (372) |
+| `langchain_exec_tools.py` | +99 −103 | `execute_code`: its inputs are stored files only (372). A run may have 50, and those it asks for come first (334) |
+| `facts.py`, `chat_claude_cli.py` | +15 −3 | A number in `sleep(…)` is a time and no result (326). A tool's description may be longer (334) |
 | `tool_bridge.py` | +72 −19 | Code that calls the agent's functions. Off in every release. The guards and the user's switches hold for it now (377) |
 | `langchain_file_tools.py` | +36 −150 | The tools for text files use the same lookup, and no longer read the program's own folder (372) |
 | `langchain_geo_tools.py` | +86 −41 | Layers from stored files only (372). What is said when a raster has no place (376) |
@@ -191,7 +192,7 @@ Paths are in `agent_runtime/`.
 
 ### 1.2 The server
 
-1 file, 748 lines added, 1,495 removed.
+1 file, 751 lines added, 1,495 removed.
 
 `api/server.py`. Who the caller is and what a request means moved to the gateway's folder, unchanged, because the
 gateway answers the same questions (G3e).
@@ -208,7 +209,7 @@ git diff --color-moved=dimmed-zebra origin/dev...origin/dsh -- api/server.py gat
 
 | File | Lines | What changed |
 |---|---|---|
-| `api/server.py` | +748 −1,495 | **At the start:** the release's profile is applied first (365), a broken plugin or rules file stops the start (107, 119), so does a profile that says who may use the agent where nobody signs in (379), and only listed sites get an answer with credentials (170.1). **Routes:** plugins (110, 187), what is left of the daily limit (333), and one file of routes each for skills, the shared catalogue, rules, switches, access, admin mode and turns in progress. **Chat:** which loop (109), a plugin's own fields (151), editing an earlier message (183), a turn that goes on without its page (361). **Deleting a conversation** deletes its log, its memory and its turns too (135, 361). **The texts under the chat routes** are the page at `/apidocs/`, written anew (378). They are most of the lines here |
+| `api/server.py` | +751 −1,495 | **At the start:** the release's profile is applied first (365), a broken plugin or rules file stops the start (107, 119), so does a profile that says who may use the agent where nobody signs in (379), and only listed sites get an answer with credentials (170.1). **Routes:** plugins (110, 187), what is left of the daily limit (333), and one file of routes each for skills, the shared catalogue, rules, switches, access, admin mode and turns in progress. **Chat:** which loop (109), a plugin's own fields (151), editing an earlier message (183), a turn that goes on without its page (361). **Deleting a conversation** deletes its log, its memory and its turns too (135, 361). **The texts under the chat routes** are the page at `/apidocs/`, written anew (378). They are most of the lines here |
 
 **Look at**
 
@@ -220,7 +221,7 @@ git diff --color-moved=dimmed-zebra origin/dev...origin/dsh -- api/server.py gat
 
 ### 1.3 The page
 
-45 files, 2,875 lines added, 1,909 removed.
+45 files, 2,953 lines added, 1,912 removed.
 
 The page became a shell with named places, and what belongs to one kind of result is a plugin that fills them. The map
 is the first (134, 160). `npm run check:shell` fails when the shell loads a plugin's code directly.
@@ -233,13 +234,13 @@ Paths are in `map-ui-prototype/`.
 
 | File | Lines | What changed |
 |---|---|---|
-| `src/App.tsx` | +799 −894 | The shell. The map's code left it (134). A turn can be read again after a reload (361). An earlier message can be edited (183, 369). The pane beside the chat has tabs (209) |
-| `src/components/ChatPanel.tsx` | +301 −437 | The chat. The panel for satellite embeddings became a plugin (136). Files wait until the message is sent (178). A question's choices are buttons (108), and an approval shows the whole call (363) |
+| `src/App.tsx` | +801 −894 | The shell. The map's code left it (134). A turn can be read again after a reload (361). An earlier message can be edited (183, 369). The pane beside the chat has tabs (209) |
+| `src/components/ChatPanel.tsx` | +343 −440 | The chat. The panel for satellite embeddings became a plugin (136). Files wait until the message is sent (178). A question's choices are buttons (108), and an approval shows the whole call (363) |
 | `src/agentClient.ts`, `src/upload.check.ts` | +223 −205 | How the page talks to the agent. A turn has a key and is read through `turnStream.ts` (361) |
 | `src/sessionStore.ts` | +51 −3 | A conversation kept in the browser knows about a turn that is still running (361) |
 | `src/main.tsx` | +21 −5 | The plugins are there before the page is drawn (134) |
 | `vite.config.ts` | +4 −1 | The development server listens on its machine only (389) |
-| `src/styles.css` | +857 −100 | Styles of the new parts, and of the chat on a phone (364) |
+| `src/styles.css` | +890 −100 | Styles of the new parts, and of the chat on a phone (364) |
 | `src/components/TopNav.tsx`, `src/components/TopNav.platform.tsx`, `src/uiVariant.ts` | +51 −87 | The bar has no tabs any more. One button shows and hides the panel at the left (146, 150) |
 | `src/components/DemoPanel.tsx`, `src/components/ExampleEditor.tsx`, `src/userExamples.ts`, `src/userExamples.check.ts` | +184 −67 | Workflows that people share (367), and the tools that one needs (225) |
 | `src/components/AccountBadge.tsx`, `src/auth.ts`, `src/auth.check.ts` | +44 −17 | "No access" became a way to ask for it (365) |
@@ -250,7 +251,7 @@ Paths are in `map-ui-prototype/`.
 | `src/plugins/map/AgentMap.tsx`, `src/plugins/map/LeftPanel.tsx`, `src/plugins/map/layerLoad.ts`, `src/plugins/map/layerLoad.check.ts` | +88 −10 | Moved with the map (160) and changed: the map reopens where it was left (161), layers have groups (219), and layers of a turn arrive in their order (361) |
 | `src/plugins/map/analysis.ts`, `src/mapFit.ts`, `src/plugins/map/palette.ts`, `src/plugins/map/palette.check.ts`, `src/plugins/map/routeGeometry.ts`, `src/plugins/map/routeGeometry.check.ts`, `src/plugins/map/toDeckLayer.ts` | +2 −16 | Moved (160). At most the path of an import changed |
 | `src/codeRun.check.ts`, `src/components/foldTrace.check.ts`, `src/conversations.check.ts`, `src/files.check.ts`, `src/replay.check.ts`, `src/restore.check.ts` | +65 −12 | More cases in checks that were there |
-| `package.json`, `README.md`, `.gitignore`, `scripts/check-hook-deps.mjs`, `scripts/replay-shots.ts` | +109 −19 | The new checks have their commands. No package was added or changed |
+| `package.json`, `README.md`, `.gitignore`, `scripts/check-hook-deps.mjs`, `scripts/replay-shots.ts` | +110 −19 | The new checks have their commands. No package was added or changed |
 
 **Look at**
 
@@ -364,7 +365,7 @@ Paths are in `experiments/cli_peers/`.
 
 ### 1.7 Tests that were there and changed
 
-60 files, 2,422 lines added, 999 removed.
+61 files, 2,453 lines added, 999 removed.
 
 When a test changes together with the code, the question is whether it still holds what it held. These are the
 reasons.
@@ -383,6 +384,7 @@ Paths are in `rag_pipeline/tests/`, except those that start with `tests/` or `MC
 | `test_supervisor_knows_its_peers.py`, `test_tool_set_gaps.py`, `test_admin_boundary.py`, `test_kb_ablation.py`, `test_method_library_tools.py`, `test_staging.py`, `test_evidence_consumers.py`, `test_capabilities.py`, `test_capability_agent.py` | +319 −330 | **The tools come from the registry (107, 171, 198, 202).** What used to read the source's text asks the registry |
 | `test_supervisor_graph.py`, `test_action_ledger.py`, `test_audit_sees.py`, `test_trace_messages.py` | +141 −35 | **The nodes are functions of their own (196).** The tests look at the new place, and `test_action_ledger.py` has new cases (339) |
 | `test_validation_switch.py`, `test_session_memory.py`, `test_user_examples.py`, `test_code_execution.py`, `test_chat_only_mode.py`, `test_no_peer_execs_stored_code.py`, `test_declared_dependencies.py`, `test_apidocs_spec.py`, `tests/test_gis_harness.py`, `MCP_server/test_spatial_analysis_tools.py` | +583 −90 | **Changed on purpose.** Rules always check (344). Every finished turn is remembered (363). Sharing goes by one rule (367). Only ready-made packages are installed (368). The map's plugin sends the layers (138). No pickles (371). A file is downloaded before it is opened (373). The page about the API is compared with the code (378). The harness reads both loops (336) |
+| `test_untraceable_figures.py` | +31 | A number in `sleep(…)` is a time (326) |
 | `conftest.py`, `test_agent_kb_backend_visibility.py`, `test_agent_kb_fetch_follows_db.py`, `test_demo_mode.py`, `test_peer_failure_superseded.py`, `test_retrieval_window.py`, `test_turn_survives_a_peer_failure.py`, `test_compose_ports_loopback.py`, `test_agent_runtime_contract.py`, `test_agent_skills.py`, `test_answer_link_sanitation.py`, `test_api_auth.py`, `test_clarify_harness.py`, `test_code_bridge.py`, `test_code_watch.py`, `test_conversation_delete.py`, `test_deployment_contract.py`, `test_llm_request_timeout.py`, `test_map_layer_identity.py`, `test_memory_ownership.py`, `test_one_layer_per_source.py`, `test_session_snapshot.py`, `test_shared_pca_basis.py`, `test_snapshot_mapping.py`, `test_terrain_derivative_and_inundation.py` | +894 −24 | **Only new cases,** and stand-ins that know a new argument |
 
 **Look at**
@@ -488,7 +490,7 @@ Paths are in `gateway/`, except those that start with `agent_runtime/` or `rag_p
 
 ### 2.3 Where code runs
 
-17 files, 5,011 lines added, 684 removed.
+17 files, 5,075 lines added, 684 removed.
 
 Code that a model or a user wrote runs in containers without a network, on copies of its files. So does QGIS. The
 service that starts them takes names of folders, never a command.
@@ -506,7 +508,7 @@ Paths are in `agent_runtime/`, except those that start with `gateway/`, `sandbox
 | `code_execution.py` | +768 −80 | A run: what is copied in and out, and the command that starts the container. New: links that lead out of a folder are dropped (352), the service may start the container (G2), and only ready-made packages are installed (368), a run that writes or prints too much is stopped (393) |
 | `gateway/code_exec/server.py` | +601 | The service. The only one with the Docker socket. It builds each command itself (G2, 342, 345, 353) |
 | `gateway/code_exec/records.py`, `gateway/code_exec/__init__.py`, `gateway/code_exec/__main__.py` | +93 | Which runs a turn started (G3c) |
-| `live_kernels.py`, `kernel_bridge.py` | +927 | The live kernel of a notebook, in a copy of the conversation's folder (210, 360). Each person has two, and whoever loses one hears why (396) |
+| `live_kernels.py`, `kernel_bridge.py` | +991 | The live kernel of a notebook, in a copy of the conversation's folder (210, 360). Each person has two, and whoever loses one hears why (396). Its state is on the page (325) |
 | `sandboxed_plugins.py` | +1,029 | A tool that a user wrote: its package, its tests, its runs (121, 254) |
 | `sandboxed_hooks.py` | +177 | A guard or a check that a user wrote (123) |
 | `view_check.py`, `sandbox/viewcheck.Dockerfile` | +387 | A page that a user made is opened in a browser without a network first (208) |
@@ -566,7 +568,7 @@ Paths are in `gateway/egress/`, except those that start with `agent_runtime/` or
 
 ### 2.5 The user's JupyterHub
 
-16 files, 3,844 lines added.
+17 files, 4,514 lines added.
 
 The one place where code of a conversation may use a network: the user's own account on the platform's JupyterHub,
 under their own name. Planned for release 1.2, and not part of `production` until then.
@@ -581,13 +583,13 @@ Paths are in `agent_runtime/plugins/packages/platform_jupyter/`, except those th
 | File | Lines | What it is |
 |---|---|---|
 | `hub_auth.py` | +191 | How the agent gets a token for this person, and nobody else (193.7, 362) |
-| `__init__.py` | +732 | The tools, and what each asks before it runs. Read `_before_tool` first |
-| `hub_run.py` | +185 | Code of the conversation on the hub (193.9). The user approves each run |
-| `hub_project.py` | +343 | Files and commands in a project folder on the hub, with a copy kept before each change (193.8) |
-| `hub.py`, `hub_files.py` | +711 | The hub's interface, and its files (193.4, 193.6) |
-| `hub_kernel.py`, `hub_conda.py` | +452 | A notebook's kernel on the hub (193.3), and an environment for it (193.10) |
-| `hub_plugins.py` | +146 | A user's own tool on their hub (193.11) |
-| `agent_runtime/plugins/packages/auto_approve/*` (3 files) | +785 | Approves some hub commands for the user, who has to switch it on (329, 331). `classify.py` decides which |
+| `__init__.py` | +739 | The tools, and what each asks before it runs. Read `_before_tool` first |
+| `hub_run.py` | +186 | Code of the conversation on the hub (193.9). The user approves each run |
+| `hub_project.py` | +376 | Files and commands in a project folder on the hub, with a copy kept before each change (193.8) |
+| `hub.py`, `hub_files.py` | +813 | The hub's interface, and its files (193.4, 193.6) |
+| `hub_kernel.py`, `hub_conda.py` | +472 | A notebook's kernel on the hub (193.3), and an environment for it (193.10) |
+| `hub_plugins.py` | +148 | A user's own tool on their hub (193.11) |
+| `agent_runtime/plugins/packages/auto_approve/*` (4 files) | +1,290 | Approves some hub commands for the user, who has to switch it on (329, 331). `classify.py` decides which, and `code_check.py` which program may run unasked (332) |
 | `scripts/local_jupyterhub/*` (3 files), `gis_harness/hub_live_check.py` | +299 | A hub on your own machine, and a check that runs the tools against a real one (281) |
 
 **Look at**
@@ -606,7 +608,7 @@ Paths are in `agent_runtime/plugins/packages/platform_jupyter/`, except those th
 
 ### 2.6 The tests of Part 2
 
-54 files, 14,454 lines added.
+56 files, 15,023 lines added.
 
 Read each beside its section. The names say which: `test_gateway_*`, `test_sandbox*`, `test_egress_*`, `*qgis*`.
 
@@ -628,7 +630,7 @@ Paths are in `rag_pipeline/tests/`, except those that start with `tests/`.
 | `test_gateway_*.py` (15 files), `test_model_proxy.py` | +5,186 | Sections 2.1 and 2.2: the gateway, against stand-ins for the agent and the providers |
 | `test_sandbox*.py` (10 files), `test_view_check.py`, `*qgis*` (6 files), `plugin_packages/notebook/test_live_kernel*.py` (2 files) | +4,547 | Section 2.3: where code runs |
 | `test_egress_*.py` (2 files), `test_compute_env.py`, `test_user_packages.py`, `test_plugin_network.py` | +1,094 | Section 2.4: a network for code |
-| `plugin_packages/platform_jupyter/*` (11 files), `plugin_packages/auto_approve/*` (3 files), `tests/test_hub_live_check.py` | +3,627 | Section 2.5: the JupyterHub |
+| `plugin_packages/platform_jupyter/*` (12 files), `plugin_packages/auto_approve/*` (4 files), `tests/test_hub_live_check.py` | +4,196 | Section 2.5: the JupyterHub |
 
 ## Part 3. New: admin mode
 
@@ -736,7 +738,7 @@ says so. What Part 1 changed uses most of them, so you will have met their names
 
 ### 4.1 Plugins
 
-34 files, 8,066 lines added.
+34 files, 8,411 lines added.
 
 A plugin is a set of tools with all that belongs to them: when they are offered, what is said about them, what is
 checked before and after a call. A plugin in this repository runs in the agent. A user's own runs in the sandbox only
@@ -753,15 +755,15 @@ Paths are in `agent_runtime/`, except those that start with `api/`.
 
 | File | Lines | What it is |
 |---|---|---|
-| `plugins/manifest.py`, `plugins/hookspecs.py`, `plugins/context.py` | +799 | What a plugin is, and the points where it takes part in a turn (107, 137 to 144) |
+| `plugins/manifest.py`, `plugins/hookspecs.py`, `plugins/context.py` | +803 | What a plugin is, and the points where it takes part in a turn (107, 137 to 144) |
 | `plugins/host.py` | +665 | The registry. It resolves the tools and asks the guards. When a guard fails, the call is refused |
 | `plugins/builtin.py`, `plugins/builtin_phrases.py` | +1,102 | The plugins for the tools that were there before (107, 322) |
-| `plugins/packages/*` (16 files) | +2,885 | Plugins in folders of their own: the map (138), notebooks (192, 210) and eight small ones (131) |
+| `plugins/packages/*` (16 files) | +3,210 | Plugins in folders of their own: the map (138), notebooks (192, 210) and eight small ones (131) |
 | `plugins/profile.py` | +375 | What a release has, and its rules (153, 365) |
 | `plugins/catalog.py`, `plugins/local.py`, `plugins/__init__.py` | +408 | The list for people (110, 369), and plugins of a machine's owner (233) |
 | `tool_limits.py`, `tool_phrases.py`, `tool_schema.py`, `request_errors.py` | +751 | Time limits (141), words for a call (322), shorter descriptions, a failed model request (142) |
 | `tool_check.py` | +441 | A command that calls every tool once on a server (405) |
-| `plugin_prefs.py`, `api/plugin_prefs_routes.py`, `panel_run.py` | +640 | What a user switched off (125, 185), and a button that runs a tool (187) |
+| `plugin_prefs.py`, `api/plugin_prefs_routes.py`, `panel_run.py` | +656 | What a user switched off (125, 185), and a button that runs a tool (187) |
 
 **Look at**
 
@@ -851,7 +853,7 @@ Paths are in `agent_runtime/`, except those that start with `api/`, `skills/`, `
 
 ### 4.4 The page's new files
 
-110 files, 17,410 lines added.
+113 files, 18,165 lines added.
 
 The shell, and the page's plugins in `src/plugins/`. The one for admin mode is in section 3.2.
 
@@ -864,18 +866,18 @@ Paths are in `map-ui-prototype/`.
 
 | File | Lines | What it is |
 |---|---|---|
-| `src/shell/*` (10 files) | +822 | The shell: named places, tabs, and what a plugin may do (134, 209) |
+| `src/shell/*` (10 files) | +858 | The shell: named places, tabs, and what a plugin may do (134, 209) |
 | `src/turnStream*.ts` (2 files) | +356 | Reads a turn from any point, also after a reload (361) |
 | `src/plugins/views/*` (5 files) | +457 | A page that a user made, in two frames. `bridge.ts` decides what it may ask for (139). Read this one |
 | `src/plugins/map/*` (16 files) | +1,632 | The map as a plugin (134) |
-| `src/plugins/notebook/*` (11 files) | +1,838 | Notebooks beside the chat (192, 210), and the files on the hub (193.4) |
+| `src/plugins/notebook/*` (11 files) | +2,268 | Notebooks beside the chat (192, 210), and the files on the hub (193.4) |
 | `src/panels*.ts` (2 files), `src/panelRun.ts`, `src/components/DeclaredPanel.tsx` | +647 | The panel that a plugin declares, drawn by the page (118), and its buttons (187) |
 | `src/plugins/tools/*`, `src/components/Plugin*.tsx` (2 files), `src/components/Skills*.tsx`, `src/components/Rules*.tsx`, `src/components/ComputeEnv*.tsx`, `src/components/Item*.tsx` (2 files), `src/components/DiffLines.tsx`, `src/skills*.ts` (2 files), `src/rules.ts`, `src/computeEnv*.ts` (2 files), `src/tool*.ts` (5 files) | +2,788 | The Tools section: switches, settings, skills, rules (115 to 126, 193.12) |
 | `src/catalogue*.ts` (2 files), `src/components/Catalogue*.tsx`, `src/components/Review*.tsx` (2 files), `src/components/ReasonButton.tsx`, `src/components/reviewQueue.ts` | +611 | What people share, and the moderators' queue (367) |
-| `src/plugins/*` (15 files) | +1,344 | The small ones: create mode (122), workflows, auto approval (329), notifications (330), map buttons (221), the hub's files and code on the hub (193.5, 193.9), satellite embeddings |
+| `src/plugins/*` (15 files) | +1,363 | The small ones: create mode (122), workflows, auto approval (329), notifications (330), map buttons (221), the hub's files and code on the hub (193.5, 193.9), satellite embeddings |
 | `scripts/*` (7 files) | +963 | The checks in a real browser, and the one that keeps plugins out of the shell |
 | `package-lock.json` | +5,100 | Written by npm: the versions that the page is built from (388). Not to be read |
-| `src/*` (13 files) | +852 | Parts of the chat: the list of chats (146), files that wait (178), a question's buttons (108), editing a message (183), asking for access (365) |
+| `src/*` (16 files) | +1,122 | Parts of the chat: the list of chats (146), files that wait (178), a question's buttons (108), editing a message (183), asking for access (365) |
 
 **Look at**
 
@@ -903,7 +905,7 @@ git diff -M origin/dev...origin/dsh -- rag_pipeline/search/web_keyless.py gis_ha
 
 ### 4.6 The other new tests
 
-140 files, 24,668 lines added.
+143 files, 25,370 lines added.
 
 One file for each new part, and its first lines say what it holds.
 
@@ -926,16 +928,16 @@ Paths are in `rag_pipeline/tests/`, except those that start with `tests/`.
 | File | Lines | What it is |
 |---|---|---|
 | `test_single_loop*.py` (3 files), `test_code_loop.py`, `test_conversation_log.py`, `test_rewind.py`, `test_model_client.py`, `test_ask_user.py`, `test_rules.py`, `test_subagents.py`, `test_map_control.py`, `test_step_context.py`, `test_request_errors.py`, `test_restrict.py`, `test_result_notes.py`, `test_persona_slots.py`, `data/persona_725e917/*` (3 files) | +5,011 | Section 4.2: the loop, and where plugins take part in it |
-| `plugin_packages/*` (27 files), `test_plugin*.py` (12 files), `test_panel*.py` (7 files), `test_tool_flags*.py`, `test_tool_limits.py`, `test_tool_phrases.py`, `test_*plugin*.py` (17 files), `test_profiles.py`, `test_dev_profile.py`, `test_core_boundary.py`, `test_layer_rules.py`, `test_map_buttons.py`, `test_market_builtins.py`, `test_upload_fields.py`, `test_request_fields.py` | +8,086 | Section 4.1: plugins |
+| `plugin_packages/*` (29 files), `test_plugin*.py` (12 files), `test_panel*.py` (7 files), `test_tool_flags*.py`, `test_tool_limits.py`, `test_tool_phrases.py`, `test_*plugin*.py` (17 files), `test_profiles.py`, `test_dev_profile.py`, `test_core_boundary.py`, `test_layer_rules.py`, `test_map_buttons.py`, `test_market_builtins.py`, `test_upload_fields.py`, `test_request_fields.py` | +8,676 | Section 4.1: plugins |
 | `test_access.py`, `test_catalogue.py`, `moderation.py`, `test_user_*.py` (2 files), `test_create_mode*.py` (2 files), `test_draft_card_whole.py`, `test_skill*.py` (3 files), `test_subagent_definitions.py`, `test_paper_sources.py`, `data/view_case_study_page.html` | +4,052 | Section 4.3: what people make and share |
 | `test_dsh_proof.py`, `test_kb_turns.py`, `tests/*` (5 files) | +1,427 | Section 4.5: the measurements |
 | `test_feature_pairs.py`, `test_zone_sweeps.py`, `test_zones_keep_their_pixels.py`, `test_large_*.py` (3 files), `test_scratch_folders.py`, `test_what_a_person_may_keep.py` | +2,513 | Section 4.8: large jobs |
 | `test_deploy_*.py` (2 files), `test_load_test.py`, `test_user_guide.py`, `test_agent_kb_says_what_to_do.py`, `test_a_failed_model_in_words.py` | +920 | Updates and backups (380, 395), the load test (400), the guide (399), and what the agent says when something is missing or fails (394, 397) |
-| the others (24 files) | +2,659 | Part 1: the agent, its tools, the server and web search |
+| the others (25 files) | +2,771 | Part 1: the agent, its tools, the server and web search |
 
 ### 4.7 Documents
 
-21 files, 26,070 lines added, 475 removed.
+21 files, 26,597 lines added, 475 removed.
 
 ```bash
 git diff -M origin/dev...origin/dsh -- docs AGENTS.md README.md rag_pipeline/tests/README.md
@@ -943,13 +945,13 @@ git diff -M origin/dev...origin/dsh -- docs AGENTS.md README.md rag_pipeline/tes
 
 | File | Lines | What it is |
 |---|---|---|
-| `AGENTS.md` | +1,176 −125 | The rules that hold now. Read it before the code |
-| `docs/agent-architecture-changes.md` | +20,990 −7 | Each stage: why, what was measured, what was not done. To look things up in |
-| `docs/DEPLOYMENT.md` | +299 −1 | How to deploy, with the gateway, the hub and the GitHub App |
+| `AGENTS.md` | +1,181 −125 | The rules that hold now. Read it before the code |
+| `docs/agent-architecture-changes.md` | +21,509 −7 | Each stage: why, what was measured, what was not done. To look things up in |
+| `docs/DEPLOYMENT.md` | +300 −1 | How to deploy, with the gateway, the hub and the GitHub App |
 | `docs/plugin-system-plan.md` | +2,037 | The plan that the plugins, create mode and admin mode were built from |
 | `docs/persistent-state.md` | +106 −16 | What is stored where, and what deletes it |
 | `docs/system-components.md` | +39 −31 | The parts of the system, and why the gateway is separate from the agent |
-| `docs/*` (13 files), `README.md`, `rag_pipeline/tests/README.md` | +1,423 −295 | The rest |
+| `docs/*` (13 files), `README.md`, `rag_pipeline/tests/README.md` | +1,425 −295 | The rest |
 
 ### 4.8 Large jobs
 
