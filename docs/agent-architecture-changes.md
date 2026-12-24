@@ -361,6 +361,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 331 | [Bypass, auto approval's second level](#stage-331) | 2026-12-13 | The user asked for a bypass mode that approves almost all commands. A second level of `auto_approve`, chosen in its banner after a confirmation: every `hub_shell` command runs without asking except those `classify.bypass_hold` names (a recursive delete of the home folder, the root, the parent or everything in a folder; sudo; keys or the environment; ssh, git push, uploads, publishing; a shell fed by a pipe or a download run as code; git reset --hard and clean -f; disks, power, every process, schedules; startup files). Only the shell ask is answered; running code, overwrites and deletes through the other hub tools still ask. Lexical, so it stops mistakes, not a model hiding what it runs, and the page says so. |
 | 332 | [Bypass runs the conversation's code, after a check of the program](#stage-332) | 2026-12-13 | The user asked why bypass still asked before every Python run, then chose to have it answered. With "Code on hub" on, the live crime-rate run asked five times in ten minutes and bypass answered none: `hub_run_code` carried no kind. It now carries `hub_run_code`, and bypass answers it when `code_check.hold` passes the program. The check parses it (`ast`) and holds what the shell floor holds, in Python's words: starting programs, running code it builds, sending data out (downloads run), keys and the whole environment, writes or deletes outside the conversation's folder, `shutil.rmtree` of an unnamed folder, startup files, `os.chdir`, killing or detaching, and anything it cannot read. The reads level never answers a run. The card shows the whole program (40,000 characters), not 12 lines. Lexical, as the shell check is. |
 | 333 | [The caller's remaining credit for today](#stage-333) | 2026-12-17 | The user asked for an endpoint that returns a user's remaining credit for the day, signed in with the user's token like the main agent entrance. `GET /agent/usage` runs the chat stream's own sign-in (`_require_user`, then the API-key gate) and returns the caller's `limit`, `spent` and `remaining` in credits, with `day` and `resetsAt`. It names no one and needs no admin role. `remaining` is null when no limit applies. |
+| 334 | [A run gets the files it asks for](#stage-334) | 2026-12-18 | A user uploaded the 50 USDA state profile PDFs and the agent could read only 20 of them, in every run, and answered from those 20 states. `execute_code` stages at most `AGENT_CODE_EXEC_MAX_INPUT_FILES` files and applied that cap to the conversation's files first, so the files a run listed in `input_files` or named in its code were the ones skipped. The requested files now claim the cap first (filename ownership is unchanged), the result says in one note what was left out and how to choose, the tool description states the cap, and the default goes from 20 to 50. |
 | 336 | [The single loop can load a dataset it found](#stage-336) | 2026-12-22 | The staging tools (`stage_element`, `stage_url`, `list_staged_inputs`) are the only way a platform dataset's file reaches the sandbox, and only the code peer bound them. The single loop resolves its tools as `analyze`, so the default loop could find a dataset and not open it. The Tools tab listed them as on, and the harness's check read only the code peer's lines, so it passed on nothing. `TurnContext.loops`: the single loop takes a plugin that either peer binds, for every hook. No manifest changed; the frozen peers bind what they did. 41 tools became 44, and the schemas 424 tokens longer (3%). |
 | 336.1 | [The plugin list describes only turns the default loop has](#stage-336-1) | 2026-12-22 | Stage 336 made the list's build log an error each time: it also resolved a code-peer turn marked as the single loop's, which no request makes, and there two plugins now bind `list_conversation_files`. With the single loop as the default, the list resolves that loop's turns only. No real turn was affected. |
 | 337 | [Stop ends a model call that is in flight](#stage-337) | 2026-12-22 | Stop was read between steps, so a model call already waiting ran to its time limit first. Against a provider that never answers, with a 20 s limit, the stream ended 37.5 s after Stop, two more model requests went out, and the user got a full answer to a question they had stopped. At the default 240 s that is up to eight minutes. `turn_control.until_stopped` reads the call on a helper thread while the turn watches Stop: 0.2 s, and no request after it. It wraps both calls of the OpenAI-compatible client, 64 lines, and changes nothing outside a turn. The abandoned request runs to its own limit, unread; Claude's client is not covered. |
@@ -30294,6 +30295,54 @@ the gateway sends.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 6981 passed, 42 skipped, 0 failed.
 After the stage was renumbered to 333, the tests that read AGENTS.md or this document and the two
 usage test files passed again.
+
+## Stage 334 — A run gets the files it asks for {#stage-334}
+
+**Why.** On 2026-12-18 a user uploaded the 50 USDA 2022 Census of Agriculture state profile
+PDFs (45 MB together) and asked which state's top county holds the largest share of the state's
+land in farms. The conversation already held one PDF, so 51 files were attached. `execute_code`
+stages at most `AGENT_CODE_EXEC_MAX_INPUT_FILES` files into a run, 20 by default and unset on the
+prototype. `_build_staging` applied that cap in the order it was handed the refs: the
+conversation's attached files, oldest first, then the run's `input_files`, then the file ids its
+code names. Every run therefore got the same 20 files, Alabama to Maryland. The agent listed the
+next 20 in `input_files`, then 5 of them, then typed their ids into the code; each run reported
+them in `input_files_skipped` with `max input files exceeded`. Across two conversations it spent
+about 15 runs on this and answered from 20 states (Alaska, Aleutian Islands, 81.3%), which may
+not be the answer for 50.
+
+**What changed** (`agent_runtime/langchain_exec_tools.py`):
+
+- `_build_staging(refs, first=...)` applies both caps to `first` before the rest. `execute_code`
+  passes the run's `input_files`, the ids its code names, attached files the code names, and the
+  conversation files the code opens by filename. The plain filename still goes to the last claimant in
+  `refs` order (the rule that fixed a re-uploaded `data.csv`), so priority decides which files get
+  in, never which file a name opens.
+- A skipped entry carries its `filename`, and the result gets `input_files_note`: how many were
+  left out, by which cap, how many were copied, and that listed or named files come first.
+- The tool description states the cap with its live value.
+- `DEFAULT_MAX_INPUT_FILES` goes from 20 to 50. The size budget (200 MB by default, 500 MB on the
+  VM) is what protects the disk; the count refused a 45 MB set. A deployment can still set
+  `AGENT_CODE_EXEC_MAX_INPUT_FILES`.
+
+**Not changed.** The CLI peers and sandboxed plugins call `_build_staging` without `first`, so they
+behave as before.
+
+**Verified.** `rag_pipeline/tests/test_input_staging_priority.py` (8 tests) rebuilds the case:
+51 attached, a run asking for files 21 to 40 gets them, 5 requested files get in with the 15 oldest
+attached files, an attached id named in the code counts as requested, the note, the default, the
+description, and filename ownership unchanged. Six of the eight fail on the previous code.
+
+The longer `execute_code` description passed the Claude CLI backend's description budget, which
+`test_the_longest_real_description_is_not_clipped` caught; `_DESC_BUDGET` goes from 3500 to 4500
+(`agent_runtime/chat_claude_cli.py`). Full suites: 6987 passed, 14 failed before that fix. The
+other 13 fail on the base too (`test_capabilities` order, the networkx pin, and the projected-raster
+tests on this Mac).
+
+Live, on a local-mode scratch server on the prototype VM running the prototype's image with this
+file mounted over it: the same 50 PDFs and the same question, on Lumen deepseek-v4-flash. All 50
+were staged and none skipped. The answer was Alaska, Aleutian Islands, 707,375 of 869,852 acres
+(81.32%), and its top five (Hawaii 57.36%, Delaware 50.13%, Rhode Island 46.54%, Nevada 35.31%)
+equal a separate parse of the 50 PDFs with pypdf. The 20-state answer had been right by luck.
 
 ## Stage 336 — The single loop can load a dataset it found {#stage-336}
 
