@@ -362,6 +362,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 332 | [Bypass runs the conversation's code, after a check of the program](#stage-332) | 2026-12-13 | The user asked why bypass still asked before every Python run, then chose to have it answered. With "Code on hub" on, the live crime-rate run asked five times in ten minutes and bypass answered none: `hub_run_code` carried no kind. It now carries `hub_run_code`, and bypass answers it when `code_check.hold` passes the program. The check parses it (`ast`) and holds what the shell floor holds, in Python's words: starting programs, running code it builds, sending data out (downloads run), keys and the whole environment, writes or deletes outside the conversation's folder, `shutil.rmtree` of an unnamed folder, startup files, `os.chdir`, killing or detaching, and anything it cannot read. The reads level never answers a run. The card shows the whole program (40,000 characters), not 12 lines. Lexical, as the shell check is. |
 | 333 | [The caller's remaining credit for today](#stage-333) | 2026-12-17 | The user asked for an endpoint that returns a user's remaining credit for the day, signed in with the user's token like the main agent entrance. `GET /agent/usage` runs the chat stream's own sign-in (`_require_user`, then the API-key gate) and returns the caller's `limit`, `spent` and `remaining` in credits, with `day` and `resetsAt`. It names no one and needs no admin role. `remaining` is null when no limit applies. |
 | 334 | [A run gets the files it asks for](#stage-334) | 2026-12-18 | A user uploaded the 50 USDA state profile PDFs and the agent could read only 20 of them, in every run, and answered from those 20 states. `execute_code` stages at most `AGENT_CODE_EXEC_MAX_INPUT_FILES` files and applied that cap to the conversation's files first, so the files a run listed in `input_files` or named in its code were the ones skipped. The requested files now claim the cap first (filename ownership is unchanged), the result says in one note what was left out and how to choose, the tool description states the cap, and the default goes from 20 to 50. |
+| 335 | [Hub transfers stream, and may be 5 GB](#stage-335) | 2026-12-18 | The user asked to lift the hub's 50 MB limit to 5 GB. Every transfer between the agent and the user's JupyterHub (files sent for a run, what a run copies back, `hub_fetch`, `hub_save`, a notebook test's inputs) read the whole file into memory and sent it as one base64 JSON body; measured, a 256 MiB file peaked the agent at 1,336 MiB, so 5 GB would need about 26 GB. Uploads now go in 8 MiB pieces through jupyter_server's chunked save (halved on a 413, down to JupyterLab's 1 MiB), downloads stream from the server's `files/` endpoint to disk, and the four limits are one constant, `TRANSFER_MB`, at 5 GB. A 1 GiB round trip peaked at 111 MiB. |
 | 336 | [The single loop can load a dataset it found](#stage-336) | 2026-12-22 | The staging tools (`stage_element`, `stage_url`, `list_staged_inputs`) are the only way a platform dataset's file reaches the sandbox, and only the code peer bound them. The single loop resolves its tools as `analyze`, so the default loop could find a dataset and not open it. The Tools tab listed them as on, and the harness's check read only the code peer's lines, so it passed on nothing. `TurnContext.loops`: the single loop takes a plugin that either peer binds, for every hook. No manifest changed; the frozen peers bind what they did. 41 tools became 44, and the schemas 424 tokens longer (3%). |
 | 336.1 | [The plugin list describes only turns the default loop has](#stage-336-1) | 2026-12-22 | Stage 336 made the list's build log an error each time: it also resolved a code-peer turn marked as the single loop's, which no request makes, and there two plugins now bind `list_conversation_files`. With the single loop as the default, the list resolves that loop's turns only. No real turn was affected. |
 | 337 | [Stop ends a model call that is in flight](#stage-337) | 2026-12-22 | Stop was read between steps, so a model call already waiting ran to its time limit first. Against a provider that never answers, with a 20 s limit, the stream ended 37.5 s after Stop, two more model requests went out, and the user got a full answer to a question they had stopped. At the default 240 s that is up to eight minutes. `turn_control.until_stopped` reads the call on a helper thread while the turn watches Stop: 0.2 s, and no request after it. It wraps both calls of the OpenAI-compatible client, 64 lines, and changes nothing outside a turn. The abandoned request runs to its own limit, unread; Claude's client is not covered. |
@@ -30343,6 +30344,58 @@ file mounted over it: the same 50 PDFs and the same question, on Lumen deepseek-
 were staged and none skipped. The answer was Alaska, Aleutian Islands, 707,375 of 869,852 acres
 (81.32%), and its top five (Hawaii 57.36%, Delaware 50.13%, Rhode Island 46.54%, Nevada 35.31%)
 equal a separate parse of the 50 PDFs with pypdf. The 20-state answer had been right by luck.
+
+## Stage 335 — Hub transfers stream, and may be 5 GB {#stage-335}
+
+**Why.** The user asked to lift the hub's 50 MB limit to 5 GB, after a 50-file upload raised the
+question of what the hub path allows. Four constants held the same 50 MB: `UPLOAD_MB` (all the
+files one hub run or notebook test sends), `BACK_MB` in `hub_run.py` and in `hub_plugins.py` (what
+one run copies back) and `FETCH_MB` in `hub_files.py` (one `hub_fetch` or `hub_save`). The limit
+was not arbitrary. `Hub.put_file` read the file whole, base64-encoded it and sent it as one JSON
+body, and `Hub.read_file` did the reverse. Measured on the development Mac against a real
+jupyter_server 2.15: a 256 MiB file took the agent process from 55 MiB to 1,336 MiB peak, about
+five times the file. At 5 GB that is about 26 GB per transfer, inside a container that serves
+every user's turns.
+
+**What changed** (`agent_runtime/plugins/packages/platform_jupyter/`):
+
+- `Hub.put_path(path, local_file)` uploads without reading the file whole. A file that fits one
+  piece (`CHUNK_BYTES`, 8 MiB) is one plain PUT, as before. A larger one goes through
+  jupyter_server's chunked save (`LargeFileManager`, the default contents manager): `chunk` 1
+  writes, 2, 3, … append, -1 appends the last. A 413 from a proxy halves the piece and resends it,
+  down to 1 MiB, which is the piece JupyterLab's own upload uses, so a hub whose users can upload
+  through the browser accepts it. Below that the error says the hub refuses uploads of that size.
+  `put_file(path, bytes)` goes through the same loop.
+- `Hub.download(path, dest)` streams the server's `files/<path>` endpoint to `dest.part` and
+  renames it, so a partial copy never sits at `dest`. It checks the byte count against
+  `Content-Length`, and refuses a file that would leave less than 2 GB free on the agent's disk
+  (the VM's root disk filled on 2026-11-27 and took the service down for three days); the file
+  stays on the hub and the run's result says why.
+- Every caller uses them: `hub_run.run_code` (inputs and copy-back), `hub_plugins.run`, `hub_fetch`,
+  `hub_save` and a notebook test's inputs. `hub_project`'s text reads and writes keep `read_file`
+  and `put_file`; they are capped at their own text limit.
+- `TRANSFER_MB = 5 * 1024` in `hub.py`, and the four constants are it. Messages print "5 GB".
+
+**Not changed, and worth knowing before sending 5 GB.** A hub run's inputs are sent again on every
+run; nothing on the hub is reused between runs. What a run copies back is written to the working
+directory and then copied into the file store (`create_output_file_from_path`), so 5 GB back takes
+10 GB of the agent's disk. A transfer holds one of agent-api's four gunicorn threads for as long as
+it runs. The real hub's network rate was not measured; on loopback 1 GiB went up in 6.7 s and came
+back in 0.9 s.
+
+**Verified.** `test_hub_transfers.py` (7 tests, fake transport): the 5 GB limits, one plain PUT for
+a small or empty file, numbered pieces ending in -1 that join to the file, a 413 halving the piece,
+a hub refusing even the smallest piece, and no token in that error. Three tests in
+`test_real_jupyter_server.py` run a real jupyter_server: a 5.0 MiB random file goes up in six 1 MiB
+pieces and comes back streamed byte for byte with no `.part` left; a download that would cut into
+the disk reserve is refused and leaves nothing; a missing file is a 404 HubError and leaves nothing.
+The fakes in `test_hub_run.py`, `test_hub_plugins.py` and `test_hub_project.py` gained `put_path`
+and `download`. Measured with the same real server: 1 GiB up and back, identical, with the agent
+process at 59 MiB before and 111 MiB peak after.
+
+Full suites: 6994 passed, 14 failed, every one of which also fails on the base on this Mac (the
+13 of stage 334's run, plus `test_the_contents_api_alone_would_have_left_the_files_in_the_trash`,
+whose trash lands outside `XDG_DATA_HOME` on macOS). The real hub was not exercised.
 
 ## Stage 336 — The single loop can load a dataset it found {#stage-336}
 

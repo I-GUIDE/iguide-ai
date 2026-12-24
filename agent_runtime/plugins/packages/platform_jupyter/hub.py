@@ -12,14 +12,35 @@ the configured host, never in a URL, with redirects off, and never appears in a 
 from __future__ import annotations
 
 import base64
+import io
+import os
+import shutil
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, BinaryIO, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
+from agent_runtime import turn_control
 from agent_runtime.plugins.packages.notebook import protocol
 from agent_runtime.plugins.packages.notebook.protocol import (PROTOCOL, expression_value,  # noqa: F401
                                                               read_frame)
 
+
+
+#: The most one transfer between the agent and the hub may move: a file sent for a run, what a run
+#: copies back, a hub_fetch or a hub_save. 50 MB until stage 335, when the user asked for 5 GB.
+TRANSFER_MB = 5 * 1024
+#: One upload request. A file larger than this goes in pieces through jupyter_server's chunked
+#: save, so no file is ever held whole in the agent's memory; a 413 halves the piece.
+CHUNK_BYTES = 8 * 2 ** 20
+#: JupyterLab uploads in 1 MiB pieces, so a hub whose proxy lets its own users upload passes these.
+MIN_CHUNK_BYTES = 2 ** 20
+#: Left free on the agent's disk after a download: the VM's root disk filled once (2026-11-27).
+DISK_RESERVE_BYTES = 2 * 2 ** 30
+
+
+def size_text(mb: int) -> str:
+    return f"{mb // 1024} GB" if mb >= 1024 and mb % 1024 == 0 else f"{mb} MB"
 
 
 class HubError(RuntimeError):
@@ -196,9 +217,90 @@ class Hub:
                      ok=(200, 201))
 
     def put_file(self, path: str, data: bytes) -> None:
-        self.request("PUT", self._contents(path),
-                     body={"type": "file", "format": "base64", "content": base64.b64encode(data).decode("ascii")},
-                     ok=(200, 201))
+        self._put_stream(path, io.BytesIO(data), len(data))
+
+    def put_path(self, path: str, source: Any) -> int:
+        """Upload a local file without reading it whole into memory; returns its size."""
+        source = Path(source)
+        size = source.stat().st_size
+        with open(source, "rb") as fh:
+            self._put_stream(path, fh, size)
+        return size
+
+    def _put_stream(self, path: str, fh: BinaryIO, size: int) -> None:
+        """One PUT when the file fits a piece, else jupyter_server's chunked save (``chunk`` 1
+        writes, 2… append, -1 appends the last). A 413 from a proxy halves the piece and resends
+        it; below JupyterLab's own 1 MiB the hub is refusing uploads altogether. Of an upload that
+        ends early, by Stop too, nothing is left there: half a file would pass for the whole one."""
+        url = self._contents(path)
+        step, offset, n = CHUNK_BYTES, 0, 0
+        try:
+            while True:
+                fh.seek(offset)
+                piece = fh.read(step)
+                last = offset + len(piece) >= size
+                body: Dict[str, Any] = {"type": "file", "format": "base64",
+                                        "content": base64.b64encode(piece).decode("ascii")}
+                if not (n == 0 and last):
+                    body["chunk"] = -1 if last else n + 1
+                status, _ = self.call("PUT", url, body=body, ok=(200, 201, 413), timeout=300)
+                if status == 413:
+                    if step <= MIN_CHUNK_BYTES:
+                        raise HubError(f"PUT {urlsplit(url).path} answered HTTP 413 for a "
+                                       f"{step // 2 ** 20} MiB piece; the hub refuses uploads of that size")
+                    step = max(MIN_CHUNK_BYTES, step // 2)
+                    continue
+                n += 1
+                offset += len(piece)
+                if last:
+                    return
+                turn_control.raise_if_cancelled()
+        except BaseException:
+            if n:
+                self.delete(path)
+            raise
+
+    def download(self, path: str, dest: Any) -> int:
+        """Copy a hub file to ``dest`` without holding it in memory (the server's ``files/``
+        endpoint, streamed); returns its size. A partial copy is never left at ``dest``."""
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part = dest.with_name(dest.name + ".part")
+        if self._http is not None:          # an injected transport has no streaming
+            part.write_bytes(self.read_file(path))
+            os.replace(part, dest)
+            return dest.stat().st_size
+        import requests
+
+        url = f"{self.server_url}files/{_quote_path(path)}"
+        where = urlsplit(url).path
+        written = 0
+        try:
+            # As it is stored, not packed on the way, so that Content-Length is the file's size.
+            with requests.get(url, headers={**self._headers(), "Accept-Encoding": "identity"}, stream=True, timeout=300,
+                              allow_redirects=False) as resp:
+                if resp.status_code != 200:
+                    raise HubError(self._scrub(f"GET {where} answered HTTP {resp.status_code}"))
+                expected = int(resp.headers.get("Content-Length") or 0)
+                free = shutil.disk_usage(dest.parent).free
+                if expected and free - expected < DISK_RESERVE_BYTES:
+                    raise HubError(f"{path} is {expected / 2 ** 30:.1f} GB and the agent's disk has "
+                                   f"{free / 2 ** 30:.1f} GB free; it stays on the hub")
+                with open(part, "wb") as out:
+                    for block in resp.iter_content(2 ** 20):
+                        turn_control.raise_if_cancelled()
+                        out.write(block)
+                        written += len(block)
+                        if written > (expected or TRANSFER_MB * 2 ** 20):
+                            raise HubError(f"{path} is larger than the hub said; it stays on the hub")
+            if expected and written != expected:
+                raise HubError(f"GET {where} ended after {written} of {expected} bytes")
+            os.replace(part, dest)
+        except requests.RequestException as exc:
+            raise HubError(f"GET {where} could not reach the hub ({type(exc).__name__})") from None
+        finally:
+            part.unlink(missing_ok=True)
+        return written
 
     def delete(self, path: str) -> bool:
         try:

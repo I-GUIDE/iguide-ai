@@ -26,7 +26,7 @@ import contextvars
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from .hub import Hub, HubError
+from .hub import TRANSFER_MB, Hub, HubError, size_text
 from .hub_files import HubFilesError, _parents
 from .hub_kernel import FOLDER
 from .hub_project import shell
@@ -36,7 +36,7 @@ FIELDS = frozenset({"codeOnHub", "code_on_hub"})
 SCRIPT = "agent_run.py"
 RUN_SECONDS = 300
 MAX_SECONDS = 1800
-BACK_MB = 50                   # what is copied back from one run, all files together
+BACK_MB = TRANSFER_MB          # what is copied back from one run, all files together (50 MB until stage 335)
 WALK_LIMIT = 2000              # entries looked at for what a run changed
 
 _ON: contextvars.ContextVar[bool] = contextvars.ContextVar("code_on_hub", default=False)
@@ -106,7 +106,7 @@ def run_code(hub: Hub, session: str, code: str, timeout_seconds: Optional[int] =
     files, left_out = inputs_for(code, ws, ws / SCRIPT, input_file_ids)
     for rel, path in files:
         _parents(hub, f"{root}/{rel}")
-        hub.put_file(f"{root}/{rel}", path.read_bytes())
+        hub.put_path(f"{root}/{rel}", path)
     hub.put_file(f"{root}/{SCRIPT}", str(code).encode("utf-8"))
     before, _ = _walk(hub, root)
     ran = shell(hub, f"python {SCRIPT}", root, seconds)
@@ -118,21 +118,19 @@ def run_code(hub: Hub, session: str, code: str, timeout_seconds: Optional[int] =
     for rel in changed:
         size = after[rel][1]
         if total + size > BACK_MB * 2 ** 20:
-            skipped.append(f"{rel}: over the {BACK_MB} MB one run copies back; hub_fetch copies it")
+            skipped.append(f"{rel}: over the {size_text(BACK_MB)} one run copies back; hub_fetch copies it")
             continue
-        try:
-            data = hub.read_file(f"{root}/{rel}")
-        except HubError as exc:
-            skipped.append(f"{rel}: {exc}")
-            continue
-        total += len(data)
         dest = (ws / rel).resolve()
         if not str(dest).startswith(str(ws.resolve()) + "/"):
             skipped.append(f"{rel}: outside the working directory")
             continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
-        item: Dict[str, Any] = {"path": rel, "size": len(data)}
+        try:
+            got = hub.download(f"{root}/{rel}", dest)
+        except HubError as exc:
+            skipped.append(f"{rel}: {exc}")
+            continue
+        total += got
+        item: Dict[str, Any] = {"path": rel, "size": got}
         try:
             record = create_output_file_from_path(dest, filename=dest.name)
             item.update({k: record[k] for k in ("file_id", "filename", "download_url") if k in record})

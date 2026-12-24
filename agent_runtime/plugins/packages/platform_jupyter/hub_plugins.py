@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional
 
 from agent_runtime import scratch
 
-from .hub import Hub, HubError
+from .hub import TRANSFER_MB, Hub, HubError, size_text
 from .hub_files import _parents
 from .hub_kernel import FOLDER
 from .hub_project import shell
@@ -37,7 +37,7 @@ from .hub_run import _walk
 NAME = "hub"
 SCRIPT = "plugin_run.py"
 DEPS_ROOT = ".iguide-agent/plugin-deps"
-BACK_MB = 50
+BACK_MB = TRANSFER_MB           # 50 MB until stage 335
 
 
 def available() -> bool:
@@ -100,7 +100,7 @@ def run(code: str, input_files: List[Dict[str, str]], requirements: List[str], s
             if not dest or ".." in Path(dest).parts:
                 continue
             _parents(hub, f"{root}/{dest}")
-            hub.put_file(f"{root}/{dest}", Path(spec["source"]).read_bytes())
+            hub.put_path(f"{root}/{dest}", spec["source"])
             sent.add(dest)
         hub.put_file(f"{root}/{SCRIPT}", code.encode("utf-8"))
         before, _ = _walk(hub, root)
@@ -111,14 +111,16 @@ def run(code: str, input_files: List[Dict[str, str]], requirements: List[str], s
         for rel in sorted(r for r, stamp in after.items() if before.get(r) != stamp and r not in sent):
             size = after[rel][1]
             if total + size > BACK_MB * 2 ** 20:
+                unseen.append(f"{rel}: over the {size_text(BACK_MB)} one run copies back")
                 continue
-            data = hub.read_file(f"{root}/{rel}")
-            total += len(data)
             dest = (out_dir / rel).resolve()
             if not str(dest).startswith(str(out_dir.resolve()) + "/"):
                 continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
+            try:
+                total += hub.download(f"{root}/{rel}", dest)
+            except HubError as exc:
+                unseen.append(f"{rel}: {exc}")
+                continue
             rec = create_output_file_from_path(dest, filename=dest.name)
             artifacts.append({"file_id": rec["file_id"], "filename": rec["filename"],
                               "download_url": rec.get("download_url"), "size_bytes": rec.get("size_bytes")})

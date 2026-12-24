@@ -131,6 +131,20 @@ class FakeHub:
     def read_file(self, path):
         return self.files[path][0]
 
+    # Stage 335: the transfers stream; a fake moves the bytes through put_file/read_file.
+    def put_path(self, path, source):
+        from pathlib import Path
+        data = Path(source).read_bytes()
+        self.put_file(path, data)
+        return len(data)
+
+    def download(self, path, dest):
+        from pathlib import Path
+        data = self.read_file(path)
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(data)
+        return len(data)
+
     def list_dir(self, path):
         out = [{"name": d.rsplit("/", 1)[-1], "path": d, "type": "directory"} for d in self.dirs
                if d.rsplit("/", 1)[0] == path]

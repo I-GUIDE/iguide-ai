@@ -18,7 +18,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
-from .hub import Hub, HubError
+from .hub import TRANSFER_MB, Hub, HubError, size_text
 
 LIST_TOOL = "hub_files"
 FETCH_TOOL = "hub_fetch"
@@ -33,7 +33,7 @@ ACTIONS = ("mkdir", "rename", "duplicate", "delete", "new_notebook", "checkpoint
 _FILE_ID_RE = re.compile(r"file_[0-9a-f]{12}")
 LOCAL_ROOT = "hub"              # in the working directory: hub/<path on the hub>
 LIST_LIMIT = 300
-FETCH_MB = 50
+FETCH_MB = TRANSFER_MB           # 50 MB until stage 335
 
 
 class HubFilesError(ValueError):
@@ -97,7 +97,7 @@ def fetch(hub: Hub, session: str, path: Optional[str], replace: bool = False) ->
         raise HubFilesError(f"{src!r} is a folder; hub_files lists it, and hub_fetch copies one file")
     size = int(info.get("size") or 0)
     if size > FETCH_MB * 2 ** 20:
-        raise HubFilesError(f"{src!r} is {size / 2 ** 20:.0f} MB, over the {FETCH_MB} MB a copy may be; "
+        raise HubFilesError(f"{src!r} is {size / 2 ** 20:.0f} MB, over the {size_text(FETCH_MB)} a copy may be; "
                             "read it in a cell on the hub kernel instead")
     if dest.exists() and not replace:
         out = {"ok": True, "where": "working directory", "path": rel, "hub_path": src, "type": kind,
@@ -112,7 +112,7 @@ def fetch(hub: Hub, session: str, path: Optional[str], replace: bool = False) ->
             raise HubFilesError(f"{src!r} has no list of cells, so it is not a Jupyter notebook")
         dest.write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     else:
-        dest.write_bytes(hub.read_file(src))
+        hub.download(src, dest)
     out = {"ok": True, "where": "working directory", "path": rel, "hub_path": src, "type": kind,
            "size": dest.stat().st_size}
     out["note"] = (f"Copied from the hub. notebook_read(path={rel!r}) opens it, and the notebook pane shows it."
@@ -196,7 +196,7 @@ def save(hub: Hub, session: str, source: Optional[str], to: Optional[str], repla
         raise HubFilesError("name where on the hub it goes, like 'work/analysis.ipynb'")
     size = src.stat().st_size
     if size > FETCH_MB * 2 ** 20:
-        raise HubFilesError(f"{name} is {size / 2 ** 20:.0f} MB, over the {FETCH_MB} MB a transfer may be")
+        raise HubFilesError(f"{name} is {size / 2 ** 20:.0f} MB, over the {size_text(FETCH_MB)} a transfer may be")
     hub.ensure_server()
     there = _exists(hub, dest)
     if there and not replace:
@@ -210,7 +210,7 @@ def save(hub: Hub, session: str, source: Optional[str], to: Optional[str], repla
             raise HubFilesError(str(exc)) from None
         hub.put_notebook(dest, nb)
     else:
-        hub.put_file(dest, src.read_bytes())
+        hub.put_path(dest, src)
     return {"ok": True, "hub_path": dest, "size": size, "replaced": there, "lab": _lab(hub, dest),
             "note": f"{'Replaced' if there else 'Saved'} {dest} on the hub."}
 

@@ -63,6 +63,20 @@ class FakeHub:
     def read_file(self, path):
         return self.files[path]
 
+    # Stage 335: the transfers stream; a fake moves the bytes through put_file/read_file.
+    def put_path(self, path, source):
+        from pathlib import Path
+        data = Path(source).read_bytes()
+        self.put_file(path, data)
+        return len(data)
+
+    def download(self, path, dest):
+        from pathlib import Path
+        data = self.read_file(path)
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(data)
+        return len(data)
+
     def _touch(self, path):
         self.stamp += 1
         self.modified[path] = f"2026-12-05T02:00:{self.stamp:02d}"
