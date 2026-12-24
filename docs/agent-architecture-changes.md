@@ -353,6 +353,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 322.1 | [A cell range past the notebook's end is refused, and a run names its cells both ways](#stage-322-1) | 2026-12-09 | On the prototype, deepseek-v4-flash passed `cells='1-3'` for a three-cell notebook, counting from 1 as the steps and the pane do. The range was clamped to indexes 1 and 2, the first cell never ran, and the identical call failed twice on a NameError. In a second turn it ran `cells='1'` four times, meaning cells 1 to 4. A range past the end, or reversed, is now refused with the valid indexes and the word that `cells` counts from 0. The descriptions say so, and `notebook_execute`'s result adds `ran_cells` ("cell 2 of 3 (index 1)"). Notebook package only |
 | 324 | [The notebook pane colours Python code](#stage-324) | 2026-12-09 | The user asked for code highlighting in the notebook panel. A small Python tokenizer in the notebook page plugin (`highlight.ts`), not a library, because a dependency changes the lock the deployment builds from. It colours read-only cells, Python-fenced blocks in markdown cells, and the cell editor (a coloured layer under a transparent-text textarea). Its one held rule: the tokens, joined, are the source unchanged. Notebooks whose kernel is not Python are left plain. Frontend only; 323 is the prototype session's approval fix |
 | 325 | [The notebook pane's kernel chip shows the kernel's real state](#stage-325) | 2026-12-09 | The chip said idle for the whole 423 s of a cell the agent ran on the hub (the hub said busy), and no kernel for a notebook just opened. A run now sends the kernel's state as each cell starts; opening a notebook starts its kernel, as Jupyter does, never by shutting down another; the pane asks how the kernel is every 5 s through a button declared `record: false`, so the polls leave no ledger row; a hub kernel answers from the hub's own REST state (JupyterLab runs, a culled kernel) |
+| 326 | [hub_shell runs in a named kernel; a sleep() argument is seconds](#stage-326) | 2026-12-09 | On the prototype a notebook on the hub's `iguide` kernel failed on osmnx, and the agent asked the user to approve one osmnx probe after another: every `hub_shell` ran in the hub's default `python3`, a different conda environment (Python 3.8.12). `hub_shell` takes `kernel`, puts that kernel's interpreter first on PATH, and says which kernel and interpreter ran. 326.1: a correct notebook answer ("the 45-second sleep") was replaced by "I could not compute this reliably", because the bare 45 in `time.sleep(45)` could not ground a two-digit figure with a unit; a number passed to `sleep(` or `timeout=` is now recorded as seconds. 325 is the kernel chip, on its own branch |
 | 327 | [Right-click menus, and adding a cell between cells](#stage-327) | 2026-12-09 | One menu for the page, drawn by one host: a notebook cell (run it, from it or up to it, edit, insert above or below, move, change type, copy, select, delete), a panel tab (its panel's own items, then close, close others, close to the right), a conversation, a hub file or folder, and a chat message (copy it, a selection or a code block, quote it in the reply, edit or ask again). "+ Code" and "+ Markdown" between cells open the new cell's editor. Every edit goes through a button the notebook panel declares; `notebook_edit` gains `move`. The map keeps right-click for selecting an area, and a text field, link, image or Shift+right-click keeps the browser's menu |
 | 328 | [The pane follows the agent's notebook run, cell by cell](#stage-328) | 2026-12-09 | `notebook_execute` shows each cell in the pane as it starts (`[*]`, outputs cleared), its output as it arrives, and saves each cell's outputs into the notebook as it finishes, instead of writing all of them after the last cell. A failed cell's result names the next step: fix it in place with `notebook_edit`, then `cells='i-'` (new: from i to the end) in the same kernel; a cell that could not reach the network says an edit will not change that. Each message names the notebook on screen (`notebookOpen`), so "this notebook" is the one the user sees |
 | 329 | [Auto approval for hub commands, a Market plugin](#stage-329) | 2026-12-13 | The user asked for an "auto approval" mode that asks only for dangerous shell commands, as dsh and other agent frameworks do, built as an admin plugin. Every `hub_shell` command asked. `auto_approve` (offer="install", plus a per-conversation composer toggle) runs a command its rules read as only reading, and asks for the rest with the reason. One host change: an ask may name a `kind`, and another plugin's allow of that kind answers it; asks without a kind (rules, users' guards, every other platform_jupyter ask) stay the user's |
@@ -29725,6 +29726,66 @@ sleep, through the 5 s polls, and idle with 2 cells run when the call returned. 
 pane said "no kernel" on open and idle during the run. The agent's log shows one
 `Panel run: notebook.notebook_kernel` every 5 s while the pane is open; how long each takes was
 not measured.
+
+## Stage 326 — hub_shell runs in a named kernel, and a sleep() argument is seconds {#stage-326}
+
+**Asked.** On 2026-12-09 the user, testing the prototype with a hub account, wrote that the agent
+"keep asking" to approve `hub_shell` commands like `python -c "import osmnx as ox, inspect; print(ox.__version__); print(inspect.signature(ox.geometries_from_bbox)) ..."`,
+and asked: "Could it be that the terminal is not using the correct kernel?" The same day a test
+turn on the prototype answered a correct notebook run with "I could not compute this reliably"
+(326.1). Stage 325, the notebook pane's kernel chip, is on its own branch, so this is 326.
+
+**What was wrong, measured.** The notebook, `Assignment_OSM_original.ipynb`, names the kernel
+`iguide` (`/cvmfs/iguide.purdue.edu/software/conda/iguide/bin/python`). The user's hub offers
+about 25 kernels, each its own conda environment, with `python3` as the server's default
+(`/cvmfs/cybergis.illinois.edu/software/conda/cybergisx/python3-0.9.4/bin/python`).
+`hub_shell` started every command in a fresh `python3` kernel, so every probe of osmnx's API
+read the default environment, which answered `python --version` with Python 3.8.12, while the
+notebook's cells imported from `iguide`. What the shell reported and what the notebook did came
+from two installations, and each new probe was one more approval. Not measured: the two
+environments' osmnx versions. Running that comparison on the user's hub needs the approval the
+agent's own call would ask for, so it was left to the user.
+
+**Change.**
+- `hub_shell(kernel=...)`: the command starts in that kernel. An unknown name is refused with the
+  hub's Python kernels listed; a kernel that is not Python is refused, since the command is
+  started from Python code. With no `kernel`, the hub's `python3` as before.
+- The command's environment has the kernel's own interpreter's folder first on PATH, so `python`
+  and `pip` in it are that kernel's, whatever the server's PATH finds first. Run locally with
+  PATH reduced to `/usr/bin:/bin`, `command -v python3` in the command found the interpreter the
+  code ran under, and the exit code (3) came back.
+- The result names `kernel` and `python` (the interpreter), and `where` says that a notebook runs
+  in the kernel its kernelspec names (`hub_kernels` with `path`), which may be another
+  environment. The tool description says the same.
+- The approval question names the environment: "with the iguide kernel's environment", or "with
+  the hub's default Python environment".
+
+**326.1 — a number passed to `sleep(` or `timeout=` is seconds.** The refused turn ran a cell
+`time.sleep(45)`. Its saved trace keeps the tool result but not the draft the guard replaced, so
+the wording is not known; replaying that result, "the 45-second sleep" and "45 seconds" each
+resolved to nothing. A figure with a unit and fewer than three digits is grounded by a bare
+recorded number only when the words before it name the unit (`_matches`, so that "a 5-hour drive"
+is not grounded by `"n": 5`), and `time.sleep(` names none. With two of three figures unresolved,
+`_guard_untraceable_figures` replaced the whole answer. `facts._numbers_in` now records a number
+after `sleep(` or `timeout=` as seconds: "45 s", "45 seconds", "45-second" and "0.75 minutes"
+resolve, and "45 minutes" still does not.
+
+**Held by.**
+- `test_hub_project.py`: the command starts in the kernel named, with its interpreter first on
+  PATH; no name means python3; an unknown or non-Python kernel is refused naming the choices; the
+  question names the environment.
+- `test_untraceable_figures.py`: the recorded `notebook_execute` result from the refused turn, as
+  the trace stored it, leaves the correct answer untouched; and `sleep(45)` is seconds, not any
+  unit. Both fail on the scanner before the change.
+
+**Seen in the browser.** A scratch agent on the prototype VM (the deployed build plus these two
+files, which are unchanged between dsh and that build) with the user's hub, in Chrome. "Use
+hub_shell with kernel 'iguide' to run `python --version`" asked "… in your home folder, with the
+iguide kernel's environment?", ran once on Approve, and answered Python 3.8.16 at
+`/cvmfs/iguide.purdue.edu/software/conda/iguide/bin/python`. The same command with no kernel had
+answered Python 3.8.12 on the prototype the same evening: two installations, as the diagnosis said.
+On a scratch agent without stage 323 the same request asked again after Approve, which is the
+defect 323 fixes. Not deployed: the prototype runs stage 325 (011c8ee).
 
 ## Stage 327 — Right-click menus, and adding a cell between cells {#stage-327}
 
