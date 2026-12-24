@@ -7,6 +7,7 @@
 // A plugin is trusted code this repository ships and reviews. A user's own plugin never runs in
 // the page: its interface is a declared panel the page draws (src/panels.ts).
 import type { PanelRunResult } from '../panelRun';
+import type { MenuEntry } from '../contextMenu';
 import type { ComponentType } from 'react';
 import type { AgentConfig, FileRecord, StreamOpts, StreamResult, TraceLine } from '../agentClient';
 import type { AgentCfg, Attachment, ChatMessage, Mode } from '../components/ChatPanel';
@@ -192,6 +193,9 @@ export interface ShellSlotTypes {
     /** The pane has a conversation of its own, or needs the width to be read, so it takes the chat's place
      *  while it is in front (stage 347). The chat stays mounted; opening a conversation or asking something shows it. */
     alone?: boolean;
+    /** What its tab's right-click menu offers above Close (stage 327): the notebook's download
+     *  and kernel buttons. Built when the menu opens. */
+    tabMenu?(instance: string | undefined, shell: Shell): MenuEntry[];
     onResizeEnd?(): void;
     /** Called when its tab comes to the front, after layout: a panel laid out while hidden behind
      *  another tab (the map, when the seam moved) measures itself again. */

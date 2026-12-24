@@ -216,3 +216,9 @@ def test_a_button_runs_in_a_place_of_its_users_turns(monkeypatch):
         r = c.post("/agent/plugins/echo/run", json=press)
     assert (r.status_code, r.get_json()["reason"]) == (503, "busy") and "Try again" in r.get_json()["error"]
     assert places == [1]
+    # A look that the page repeats (record: false) takes none, so that an open notebook holds nobody up.
+    looks = {**BUTTON, "record": False}
+    monkeypatch.setitem(PANEL, "elements", [looks if e is BUTTON else e for e in PANEL["elements"]])
+    with turn_control.in_place(None):
+        assert c.post("/agent/plugins/echo/run", json=press).get_json()["status"] == "ran"
+    assert places == [1, 1], "the place is the turn's"

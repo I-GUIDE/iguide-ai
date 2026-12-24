@@ -48,7 +48,7 @@ RUNNER = ".notebook/runner.py"
 JOB = ".notebook/job.json"
 OUTPUT_CHARS = 1500           # of one output, shown by notebook_read and notebook_run
 READ_CHARS = 30000            # of one notebook_read result, before the remaining cells are left out
-ACTIONS = ("replace", "patch", "insert", "delete")
+ACTIONS = ("replace", "patch", "insert", "delete", "move")
 LIST_LIMIT = 100
 _PIP_RE = re.compile(r"^\s*[!%]\s*pip\s+install\s+(.+)$")
 
@@ -168,15 +168,18 @@ def cell_view(index: int, cell: Dict[str, Any], *, outputs: bool = True) -> Dict
 
 
 def _range(cells: Optional[str], total: int) -> range:
-    """"" for all, "3" for one, "2-5" for a span (inclusive)."""
+    """"" for all, "3" for one, "2-5" for a span (inclusive), "4-" from 4 to the last (stage 328:
+    going on from a cell just fixed, without counting the cells)."""
     raw = str(cells or "").strip()
     if not raw:
         return range(total)
-    match = re.fullmatch(r"(\d+)\s*(?:-\s*(\d+))?", raw)
+    match = re.fullmatch(r"(\d+)\s*(?:(-)\s*(\d+)?)?", raw)
     if not match:
-        raise NotebookError(f"cells {raw!r} is not a cell index or a range like '2-5'")
+        raise NotebookError(f"cells {raw!r} is not a cell index or a range like '2-5' or '4-'")
     lo = int(match.group(1))
-    hi = int(match.group(2)) if match.group(2) is not None else lo
+    hi = int(match.group(3)) if match.group(3) is not None else (total - 1 if match.group(2) else lo)
+    if match.group(2) and match.group(3) is None and lo >= total:
+        hi = lo                                  # reported below, as an index past the end
     # Refused, not clamped (stage 322.1): deepseek-v4-flash passed cells='1-3' for the three cells
     # of a three-cell notebook, counting from 1 as the steps and the pane do. Clamped, that ran
     # indexes 1 and 2, skipped the first cell, and failed on a NameError it could not explain.
@@ -222,7 +225,8 @@ def read(nb: Dict[str, Any], cells: Optional[str] = None, outputs: bool = True) 
 
 
 def edit(nb: Dict[str, Any], action: str, *, index: Optional[int], source: Optional[str],
-         cell_type: Optional[str], old_text: Optional[str], new_text: Optional[str]) -> Dict[str, Any]:
+         cell_type: Optional[str], old_text: Optional[str], new_text: Optional[str],
+         to: Optional[int] = None) -> Dict[str, Any]:
     """Apply one edit to ``nb`` in place and return the cell as it now reads (or the deletion)."""
     cells = nb["cells"]
     action = str(action or "").strip().lower()
@@ -253,6 +257,16 @@ def edit(nb: Dict[str, Any], action: str, *, index: Optional[int], source: Optio
     if action == "delete":
         cells.pop(index)
         return {"deleted": index, "cells_total": len(cells)}
+    if action == "move":
+        # The pane's Move up and Move down (stage 327); the cell keeps its id, source and outputs.
+        if to is None:
+            raise NotebookError("move needs to, the index the cell is to have afterwards")
+        to = int(to)
+        if not 0 <= to < len(cells):
+            raise NotebookError(f"move to {to} is outside the notebook's {len(cells)} cells "
+                                f"(0 to {len(cells) - 1})")
+        cells.insert(to, cells.pop(index))
+        return {"moved": index, "to": to, "cell": cell_view(to, cells[to])}
     if action == "replace":
         if source is None:
             raise NotebookError("replace needs source, the cell's whole new text")
@@ -441,7 +455,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
 
     def notebook_edit(path: str, action: str, index: Optional[int] = None,
                       source: Optional[str] = None, cell_type: Optional[str] = None,
-                      old_text: Optional[str] = None, new_text: Optional[str] = None) -> str:
+                      old_text: Optional[str] = None, new_text: Optional[str] = None,
+                      to: Optional[int] = None) -> str:
         try:
             try:
                 target = _find(path)
@@ -454,7 +469,7 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                     raise
                 nb = json.loads(json.dumps(EMPTY))
             got = edit(nb, action, index=index, source=source, cell_type=cell_type,
-                       old_text=old_text, new_text=new_text)
+                       old_text=old_text, new_text=new_text, to=to)
             save(target, nb)
         except (NotebookError, ValueError, OSError) as exc:
             return _fail(exc)
@@ -566,7 +581,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
 
         try:
             rel = _rel(_target(path)) if str(path or "").strip() else None
-            out = kernel_action(ws=_workspace(), rel=rel, action=action)
+            out = kernel_action(ws=_workspace(), rel=rel, action=action, session=session_id,
+                                executor=executor)
         except (NotebookError, ValueError, OSError) as exc:
             return _fail(exc)
         return _json(out)
@@ -575,12 +591,15 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
         StructuredTool.from_function(
             func=accept_null_defaults(notebook_execute), name="notebook_execute",
             description=(
-                "Run code cells of a notebook in its live Jupyter (IPython) kernel in the sandbox, "
-                "as a person runs cells in Jupyter: the kernel keeps its variables between calls, "
-                "so a cell can use what earlier cells defined, and %magics and !shell lines run. "
-                "`cells` are notebook_read's indexes, counted from 0 (index 0 is the first "
-                "cell): '3' for one, '2-5' for a span, '' for all, in order; the first error stops. The kernel starts on first use (a new kernel has run nothing yet); "
-                "`restart=true` restarts it first. Outputs are written into the notebook and "
+                "Run code cells of a notebook in its live Jupyter (IPython) kernel, the kernel the "
+                "notebook pane shows, as a person runs cells in Jupyter: the kernel keeps its "
+                "variables between calls, so a cell can use what earlier cells defined, and %magics "
+                "and !shell lines run. `cells` are notebook_read's indexes, counted from 0 (index 0 "
+                "is the first cell): '3' for one, '2-5' for a span, '4-' from 4 to the last, '' for "
+                "all, in order; the first error stops, and the result says how to go on from it. "
+                "The pane shows each cell running and its output as it arrives, and each cell's "
+                "outputs are saved into the notebook as it finishes. The kernel starts on first use "
+                "(a new kernel has run nothing yet); `restart=true` restarts it first. Outputs are "
                 "summarised here; files the cells wrote are offered as downloads. Packages the "
                 "cells import, '!pip install' lines and `dependencies` are installed before the "
                 "cells run, which reach the network only as execute_code's runs do. `timeout_seconds`: the whole call, default "
@@ -590,9 +609,9 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
             func=accept_null_defaults(notebook_kernel), name="notebook_kernel",
             description=(
                 "The live kernel of a notebook (see notebook_execute). `action`: 'status' (with "
-                "no `path`, every kernel of this conversation), 'interrupt' a running cell, "
-                "'restart' (every variable is lost), 'shutdown'. Idle kernels shut down by "
-                "themselves after a while."),
+                "no `path`, every kernel of this conversation), 'start' one without running a "
+                "cell, 'interrupt' a running cell, 'restart' (every variable is lost), 'shutdown'. "
+                "Idle kernels shut down by themselves after a while."),
         ),
         StructuredTool.from_function(
             func=accept_null_defaults(notebook_read), name="notebook_read",
@@ -611,7 +630,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                 "(`source` is the cell's whole new text), 'patch' (`old_text` must appear exactly "
                 "once in cell `index`, or in exactly one cell when `index` is left out, and becomes "
                 "`new_text`), 'insert' (a new cell of `cell_type` code|markdown|raw with `source`, "
-                "before `index`, or at the end), 'delete'. Indexes are notebook_read's. An insert "
+                "before `index`, or at the end), 'delete', 'move' (cell `index` goes to index `to`, "
+                "outputs kept). Indexes are notebook_read's. An insert "
                 "into a notebook that does not exist creates it. An edited code cell's outputs "
                 "are cleared."),
         ),
@@ -619,7 +639,10 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
             func=accept_null_defaults(notebook_run), name="notebook_run",
             description=(
                 "Run a notebook's code cells in the sandbox, in order from the first, in a fresh "
-                "interpreter (like 'Restart and run all'), all of them or up to cell `upto`. The "
+                "interpreter (like 'Restart and run all'), all of them or up to cell `upto`. That "
+                "interpreter is not the kernel the notebook pane shows (where a hub runs kernels, "
+                "it is not on the hub and lacks the hub's packages), and the pane shows the outputs "
+                "only when the whole run ends. The "
                 "first error stops the run. The notebook is saved with its outputs (stdout, the "
                 "last expression's value, display(), matplotlib figures) and offered as a "
                 "download; the result gives each cell's outputs in short and the error with its "
@@ -644,11 +667,16 @@ def _when(ctx: Any) -> bool:
 
 
 def prompt_sections(ctx: Any) -> Optional[List[str]]:
-    return ["\nJupyter notebooks: notebook_execute runs cells in a live kernel that keeps its state "
-            "between calls, as in Jupyter, so a notebook can be built and checked a cell at a time. "
-            "notebook_run runs the whole notebook from the top in a fresh interpreter, the result a "
-            "reader gets. The user sees the notebook beside the chat as it changes, and can run or "
-            "edit cells there too, so read a cell again before patching it.\n"]
+    return ["\nJupyter notebooks: notebook_execute runs cells in the live kernel the notebook pane "
+            "shows, which keeps its state between calls, as in Jupyter; the user watches each cell "
+            "run and its output arrive there, and each cell's outputs are saved as it finishes. A "
+            "cell that fails stops the run at that cell, which notebook_edit can change in the same "
+            "notebook (patch or replace), and notebook_execute(cells='<that index>-') then goes on "
+            "from it with the earlier cells' variables still defined. notebook_run runs the whole "
+            "notebook from the top in a separate fresh interpreter, not the pane's kernel, the "
+            "result a reader gets. The user can run or edit cells in the pane too, so read a cell "
+            "again before patching it. When the user has a notebook open in the pane, a step note "
+            "names it.\n"]
 
 
 #: The notebook panel (stages NB1, 210.2 and 210.4). The page's ``notebook`` widget draws it: a
@@ -668,18 +696,42 @@ PANEL = {
         {"type": "input", "id": "path", "label": "Notebook"},
         {"type": "input", "id": "index", "label": "Cell index (from 0, as the tools count)"},
         {"type": "source", "id": "source", "label": "Cell source", "language": "python"},
+        {"type": "input", "id": "last", "label": "The notebook's last cell index"},
+        {"type": "input", "id": "to", "label": "Index the cell moves to"},
+        {"type": "input", "id": "cell_type", "label": "Cell type (code or markdown)"},
         {"type": "button", "label": "Open", "action": "tool", "tool": "notebook_read",
          "args": {"path": "{path}"}},
         {"type": "button", "label": "Run this cell", "action": "tool", "tool": "notebook_execute",
          "args": {"path": "{path}", "cells": "{index}"}},
         {"type": "button", "label": "Run all", "action": "tool", "tool": "notebook_execute",
          "args": {"path": "{path}", "restart": True}},
+        # Opening a notebook starts its kernel, as Jupyter does; the chip then asks how it is,
+        # quietly (record: false, no ledger row: the agent's next turn has no use for a poll).
+        {"type": "button", "label": "Start kernel", "action": "tool", "tool": "notebook_kernel",
+         "args": {"path": "{path}", "action": "start"}},
+        {"type": "button", "label": "Kernel status", "action": "tool", "tool": "notebook_kernel",
+         "args": {"path": "{path}", "action": "status"}, "record": False},
         {"type": "button", "label": "Interrupt", "action": "tool", "tool": "notebook_kernel",
          "args": {"path": "{path}", "action": "interrupt"}},
         {"type": "button", "label": "Restart", "action": "tool", "tool": "notebook_kernel",
          "args": {"path": "{path}", "action": "restart"}},
         {"type": "button", "label": "Save cell", "action": "tool", "tool": "notebook_edit",
          "args": {"path": "{path}", "action": "replace", "index": "{index}", "source": "{source}"}},
+        # The pane's add-cell buttons and its right-click menu on a cell (stage 327). `last` is
+        # the notebook's last index, filled in by the pane.
+        {"type": "button", "label": "Run from here", "action": "tool", "tool": "notebook_execute",
+         "args": {"path": "{path}", "cells": "{index}-{last}"}},
+        {"type": "button", "label": "Run up to here", "action": "tool", "tool": "notebook_execute",
+         "args": {"path": "{path}", "cells": "0-{index}"}},
+        {"type": "button", "label": "Insert cell", "action": "tool", "tool": "notebook_edit",
+         "args": {"path": "{path}", "action": "insert", "index": "{index}", "cell_type": "{cell_type}"}},
+        {"type": "button", "label": "Move cell", "action": "tool", "tool": "notebook_edit",
+         "args": {"path": "{path}", "action": "move", "index": "{index}", "to": "{to}"}},
+        {"type": "button", "label": "Change cell type", "action": "tool", "tool": "notebook_edit",
+         "args": {"path": "{path}", "action": "replace", "index": "{index}", "source": "{source}",
+                  "cell_type": "{cell_type}"}},
+        {"type": "button", "label": "Delete cell", "action": "tool", "tool": "notebook_edit",
+         "args": {"path": "{path}", "action": "delete", "index": "{index}"}},
     ],
 }
 
@@ -699,6 +751,10 @@ def _describe(tool, args, name):
         action, n = str(args.get("action") or "").strip().lower(), phrases.cell(args.get("index"))
         if action == "insert":
             return phrases.join("Adding a cell", f"at position {n}" if n else "at the end", "of the notebook", book)
+        if action == "move":
+            to = phrases.cell(args.get("to"))
+            return phrases.join("Moving", f"cell {n}" if n else "a cell", f"to position {to}" if to else "",
+                                "in the notebook", book)
         return phrases.join("Deleting" if action == "delete" else "Editing", f"cell {n}" if n else "a cell",
                     "of the notebook", book)
     if tool == "notebook_run":
@@ -709,7 +765,8 @@ def _describe(tool, args, name):
                     "the notebook", book)
     if tool == "notebook_kernel":
         action = str(args.get("action") or "status").strip().lower()
-        verb = {"restart": "Restarting", "shutdown": "Shutting down", "interrupt": "Interrupting"}.get(action, "Checking")
+        verb = {"restart": "Restarting", "shutdown": "Shutting down", "interrupt": "Interrupting",
+                "start": "Starting"}.get(action, "Checking")
         return phrases.join(verb, "the kernel of", book or "the notebook")
     return None
 

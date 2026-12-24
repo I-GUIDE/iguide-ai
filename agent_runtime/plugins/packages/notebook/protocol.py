@@ -77,7 +77,9 @@ def _recv(ws: Any, left: float, stop: Optional[Callable[[], bool]]) -> Any:
 def execute(ws: Any, code: str, session: str, timeout_s: float,
             clock: Callable[[], float] = time.monotonic, *, silent: bool = False,
             user_expressions: Optional[Dict[str, str]] = None,
-            stop: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
+            stop: Optional[Callable[[], bool]] = None,
+            on_output: Optional[Callable[[Callable[[], List[Dict[str, Any]]], Optional[int]], None]] = None,
+            ) -> Dict[str, Any]:
     """Run one cell's code on an open kernel channel. ``{outputs, status, execution_count,
     timed_out, user_expressions}`` with outputs in nbformat's shape.
 
@@ -89,7 +91,12 @@ def execute(ws: Any, code: str, session: str, timeout_s: float,
     ``stop`` is for a request that runs what a user or the model wrote (stage 382). Once it is true
     the request is not sent, or the wait ends as it does at the time limit, and the answer says
     ``stopped`` too. The code may still run: the caller interrupts the kernel (``settle``). The same
-    holds for ``too_much``: the request's output passed ``MAX_OUTPUT``."""
+    holds for ``too_much``: the request's output passed ``MAX_OUTPUT``.
+
+    ``on_output(outputs, execution_count)`` is called each time the outputs change, so that the
+    notebook pane can show a cell's output while it runs (stage 328). ``outputs()`` gives them so
+    far: it goes over all of them, so a view asks only when it shows them. An error in a view is
+    ignored and the request goes on."""
     outputs: List[Dict[str, Any]] = []
     size = 0
     status, count, replied, idle = "ok", None, False, False
@@ -187,8 +194,17 @@ def execute(ws: Any, code: str, session: str, timeout_s: float,
             size += len(content.get("text") or "") + sum(len(str(v)) for v in (content.get("data") or {}).values())
             if size > MAX_OUTPUT:
                 return _gone(too_much=True)
+        if on_output is not None and kind in _OUTPUT_KINDS:
+            try:
+                on_output(lambda: _finish(outputs), count)
+            except Exception:  # noqa: BLE001 - a view of the run; the run goes on without it
+                pass
     return {"outputs": _finish(outputs), "status": status, "execution_count": count,
             "timed_out": False, "user_expressions": expressions}
+
+
+_OUTPUT_KINDS = frozenset({"stream", "display_data", "update_display_data", "execute_result", "error",
+                           "clear_output"})
 
 
 def settle(ws: Any, session: str, interrupt: Callable[[], None], seconds: float) -> bool:

@@ -1,5 +1,5 @@
 // node check for the pane's tab rules (stage 209): npm run check:tabs
-import { baseKey, closeTab, instanceOf, openTab, showChat, tabKey, type Tabs } from './tabs';
+import { baseKey, closeTab, instanceOf, openTab, showChat, tabKey, type Tabs, tabsToClose } from './tabs';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -42,6 +42,13 @@ const admin = openTab(both, 'admin-run');
 eq('the chat is asked for: the last panel that leaves room for it comes forward', showChat(admin, alone), { ...admin, front: 'notebook' });
 eq('with no such panel the pane is hidden and keeps its tab', showChat(openTab(none, 'admin-run'), alone), { keys: ['admin-run'], front: 'admin-run', shown: false });
 eq('a chat that can be seen changes nothing', [showChat(both, alone) === both, showChat(none, alone) === none], [true, true]);
+
+// The tab menu (stage 327).
+const row = ['map', 'notebook#a.ipynb', 'notebook#b.ipynb', 'views'];
+eq('close others keeps only the tab', tabsToClose(row, 'notebook#a.ipynb', 'others'), ['map', 'notebook#b.ipynb', 'views']);
+eq('close to the right closes what follows it', tabsToClose(row, 'notebook#a.ipynb', 'right'), ['notebook#b.ipynb', 'views']);
+eq('the last tab has nothing to its right', tabsToClose(row, 'views', 'right'), []);
+eq('a tab not open closes nothing', tabsToClose(row, 'nope', 'others'), []);
 
 console.log(failed ? `\n${failed} failed` : '\nall tab checks passed');
 if (failed) process.exit(1);

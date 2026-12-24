@@ -58,6 +58,62 @@ def view(ws: Any, rel: str) -> Dict[str, Any]:
             "kernel": kernel.status() if kernel else {"state": "none"}}
 
 
+def kernel_event(rel: str, kernel: Any, cell: Any = None) -> None:
+    """A ``notebook`` event that carries only a kernel's state, sent while a call is still
+    running (a cell starting), so the pane's chip says busy for the whole run rather than idle
+    until the call returns. No notebook in it: the pane keeps the view it has and moves no tab.
+    Outside a streamed turn or panel run there is nobody to send it to, and it goes nowhere."""
+    from agent_runtime.client_profile import chat_only
+    from agent_runtime.streaming_trace import emit_trace_event
+
+    if chat_only():
+        return
+    try:
+        state = dict(kernel.status())
+        if cell is not None:
+            state["cell"] = cell
+        emit_trace_event(EVENT, {"path": rel, "kernel": state})
+    except Exception:  # noqa: BLE001 - the chip is a view; the run goes on without it
+        pass
+
+
+def run_started(ws: Any, rel: str) -> None:
+    """The whole notebook, once, as the agent's run begins (stage 328), marked as notebook_execute's
+    so the pane brings it to the front and has every cell before the run's cell events arrive. The
+    pane may never have shown this notebook, and a cell event alone changes only a notebook it has."""
+    from agent_runtime.client_profile import chat_only
+    from agent_runtime.streaming_trace import emit_trace_event
+
+    if chat_only():
+        return
+    try:
+        payload = view(ws, rel)
+        payload.update(tool="notebook_execute", ok=True)
+        emit_trace_event(EVENT, payload)
+    except Exception:  # noqa: BLE001 - a view of the run; the run goes on without it
+        pass
+
+
+def cell_event(rel: str, index: int, cell: Mapping[str, Any], kernel: Any = None) -> None:
+    """A ``notebook`` event carrying one cell as a run leaves it (stage 328): cleared as it starts,
+    its output as it arrives, and its outputs as saved when it ends, with the kernel's state. The
+    pane replaces that cell when its source is the one on screen, so a run shows cell by cell
+    instead of all at once when the call returns. Bounded like the whole notebook's event."""
+    from agent_runtime.client_profile import chat_only
+    from agent_runtime.streaming_trace import emit_trace_event
+
+    if chat_only():
+        return
+    try:
+        shown = _bounded({"cells": [dict(cell)]})["cells"][0]
+        payload: Dict[str, Any] = {"path": rel, "cell": {"index": int(index), **shown}}
+        if kernel is not None:
+            payload["kernel"] = dict(kernel.status())
+        emit_trace_event(EVENT, payload)
+    except Exception:  # noqa: BLE001 - a view of the run; the run goes on without it
+        pass
+
+
 def after_tool(call: Mapping[str, Any], result: Mapping[str, Any], ctx: Any) -> None:
     name = str(call.get("name") or "")
     if name not in TOOLS or not getattr(ctx, "thread_id", None):
@@ -79,6 +135,12 @@ def after_tool(call: Mapping[str, Any], result: Mapping[str, Any], ctx: Any) -> 
         return
     rel = got.get("path") if isinstance(got, dict) else None
     if not isinstance(rel, str) or not rel:
+        return
+    if name == "notebook_kernel" and isinstance(got.get("kernel"), dict) and \
+            str((call.get("args") or {}).get("action") or "status").strip().lower() in ("status", "start"):
+        # Asking about a kernel, or starting one, changes nothing in the file: its state alone,
+        # not the whole notebook again (the pane asks every few seconds while it is open).
+        emit_trace_event(EVENT, {"path": rel, "kernel": got["kernel"]})
         return
 
     from . import NotebookError

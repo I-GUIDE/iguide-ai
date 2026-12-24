@@ -2,6 +2,7 @@ import io
 import os
 import logging
 import json
+from contextlib import nullcontext
 from functools import wraps
 from pathlib import Path
 from typing import Any, Optional
@@ -1654,8 +1655,10 @@ def run_panel_tool(plugin_id: str):
     user_token = identity.set_user(user)
     session_token = set_file_store_session(thread_id)
     try:
-        with turn_control.in_own_place(user.id if user else None):
-            out = panel_run.run(plugin_id, str(data.get("tool") or ""), data.get("args") or {},
+        tool, args = str(data.get("tool") or ""), data.get("args") or {}
+        with (nullcontext() if panel_run.only_looks(plugin_id, tool, args)
+              else turn_control.in_own_place(user.id if user else None)):
+            out = panel_run.run(plugin_id, tool, args,
                                 thread_id=thread_scope.scoped(thread_id),
                                 approve=data.get("approve") is True)
     except turn_control.TooManyTurns as exc:

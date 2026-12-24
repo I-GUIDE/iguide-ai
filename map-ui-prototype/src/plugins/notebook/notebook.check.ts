@@ -5,7 +5,7 @@ import { NO_HUB, actionControl, badName, crumbs, hubAvailable, hubProblem, joinP
 import type { PanelDecl } from '../../panels';
 import { describeRun, runPanelTool } from '../../panelRun';
 import type { NbCell, NotebookEvent } from './nb';
-import { EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, notes,
+import { CELL_ACT_BUTTON, EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellActValues, cellMenu, cellValues, cellsPhrase, chipText, keepSelection, kernelChip, notes,
          placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl, paneNotes, whereLine } from './model';
 
 let failed = 0;
@@ -171,6 +171,96 @@ eq('a folder has no duplicate or restore point; delete is last',
 eq('a row action presses its declared button with the row path',
    [actionControl('delete', { name: 'a', path: 'w/a', type: 'file' }), actionControl('restore', { name: 'a', path: 'w/a', type: 'notebook' })],
    [{ label: 'Delete', values: { path: 'w/a' } }, { label: 'Revert', values: { path: 'w/a' } }]);
+
+// The kernel chip says what the kernel is doing (stage 325): a kernel-only event changes the chip
+// and nothing else, and the chip reads busy for a run the pane did not start.
+{
+  const one: NotebookEvent = { path: 'k.ipynb', notebook: { cells: [{ cell_type: 'code', source: 'x' }] },
+                               kernel: { state: 'running', backend: 'hub', activity: 'idle' }, tool: 'notebook_read' };
+  const shown = applyEvent(EMPTY_STATE, one).state;
+  const busy = applyEvent(shown, { path: 'k.ipynb', kernel: { state: 'running', backend: 'hub', activity: 'busy', cell: 4 } });
+  eq('a kernel-only event changes the kernel and keeps the cells',
+     [busy.state.books['k.ipynb'].kernel.activity, busy.state.books['k.ipynb'].notebook.cells.length, busy.fresh],
+     ['busy', 1, false]);
+  eq('a kernel-only event for a notebook not shown adds nothing',
+     Object.keys(applyEvent(shown, { path: 'other.ipynb', kernel: { state: 'running' } }).state.books), ['k.ipynb']);
+  eq('a kernel-only event moves no tab', tabMove({ path: 'k.ipynb', kernel: { state: 'running' } }, new Map()), null);
+  eq('the chip says busy while the agent runs a cell, numbered from 1',
+     [kernelChip(busy.state.books['k.ipynb'].kernel, false).label, kernelChip(busy.state.books['k.ipynb'].kernel, false).title.startsWith('Running cell 5.')],
+     ['busy', true]);
+  eq('the chip is busy for the pane\'s own run, idle when nothing runs',
+     [kernelChip({ state: 'running', activity: 'idle' }, true).kind, kernelChip({ state: 'running', activity: 'idle' }, false).label,
+      kernelChip({ state: 'running' }, false).label],
+     ['busy', 'idle', 'idle']);
+  eq('starting, and what the hub says besides busy and idle, are shown as they are',
+     [kernelChip({ state: 'starting' }, false).label, kernelChip({ state: 'running', activity: 'restarting' }, false).label],
+     ['starting', 'restarting']);
+  eq('no kernel says why when a start failed',
+     [kernelChip(undefined, false).label, kernelChip({ state: 'none', error: 'every kernel slot is in use' }, false).title],
+     ['no kernel', 'No kernel: every kernel slot is in use']);
+}
+
+// The cell menu and the add-cell buttons (stage 327).
+{
+  const full: PanelDecl = { ...panel, controls: [...(panel.controls || []),
+    { type: 'button', label: 'Run from here', action: 'tool', tool: 'notebook_execute', args: { path: '{path}', cells: '{index}-{last}' } },
+    { type: 'button', label: 'Run up to here', action: 'tool', tool: 'notebook_execute', args: { path: '{path}', cells: '0-{index}' } },
+    { type: 'button', label: 'Insert cell', action: 'tool', tool: 'notebook_edit', args: { path: '{path}', action: 'insert', index: '{index}', cell_type: '{cell_type}' } },
+    { type: 'button', label: 'Move cell', action: 'tool', tool: 'notebook_edit', args: { path: '{path}', action: 'move', index: '{index}', to: '{to}' } },
+    { type: 'button', label: 'Change cell type', action: 'tool', tool: 'notebook_edit', args: { path: '{path}', action: 'replace', index: '{index}', source: '{source}', cell_type: '{cell_type}' } },
+    { type: 'button', label: 'Delete cell', action: 'tool', tool: 'notebook_edit', args: { path: '{path}', action: 'delete', index: '{index}' } },
+  ] };
+  const acts = (rows: ReturnType<typeof cellMenu>) => rows.map((r) => (r === 'sep' ? '-' : r.act));
+  const md: NbCell = { cell_type: 'markdown', source: '# Title' };
+  eq('a middle code cell offers every row',
+     acts(cellMenu(code('x = 1'), 1, 3, full, false, false)),
+     ['run', 'runFrom', 'runTo', '-', 'edit', 'codeAbove', 'codeBelow', 'mdAbove', 'mdBelow', '-', 'up', 'down', 'retype', '-',
+      'copy', 'select', '-', 'delete']);
+  eq('a markdown cell has nothing to run and changes to code',
+     cellMenu(md, 0, 3, full, false, false).filter((r) => r !== 'sep' && ['run', 'runFrom', 'runTo', 'retype'].includes(r.act))
+       .map((r) => r !== 'sep' && r.label), ['Change to code']);
+  eq('the first cell cannot move up, and says why',
+     cellMenu(code('x'), 0, 3, full, false, false).filter((r) => r !== 'sep' && (r.act === 'up' || r.act === 'down')).map((r) => r !== 'sep' && (r.disabled ?? null)),
+     ['It is the first cell', null]);
+  eq('while a cell runs, runs and edits wait; copy and select do not',
+     cellMenu(code('x'), 1, 3, full, true, false).filter((r) => r !== 'sep' && !r.disabled).map((r) => r !== 'sep' && r.act),
+     ['copy', 'select']);
+  eq('a panel that declares only Save offers edit, copy and select',
+     acts(cellMenu(code('x'), 1, 3, panel, false, true)), ['run', '-', 'edit', '-', 'copy', 'select']);
+  eq('run from here fills the last index',
+     argsFor(toolControl(full, CELL_ACT_BUTTON.runFrom!)!, cellActValues('runFrom', 'a.ipynb', 1, 4, code('x'))),
+     { path: 'a.ipynb', cells: '1-3' });
+  eq('insert below goes after the cell, as code',
+     argsFor(toolControl(full, CELL_ACT_BUTTON.codeBelow!)!, cellActValues('codeBelow', 'a.ipynb', 1, 4, code('x'))),
+     { path: 'a.ipynb', action: 'insert', index: 2, cell_type: 'code' });
+  eq('move up sends the index above as a number',
+     argsFor(toolControl(full, CELL_ACT_BUTTON.up!)!, cellActValues('up', 'a.ipynb', 2, 4, code('x'))),
+     { path: 'a.ipynb', action: 'move', index: 2, to: 1 });
+  eq('changing type keeps the source',
+     argsFor(toolControl(full, CELL_ACT_BUTTON.retype!)!, cellActValues('retype', 'a.ipynb', 0, 4, md)),
+     { path: 'a.ipynb', action: 'replace', index: 0, source: '# Title', cell_type: 'code' });
+}
+
+// The agent's run, cell by cell (stage 328).
+{
+  const start = applyEvent(EMPTY_STATE, book('r.ipynb', [code('x = 1'), code('print(x)', [{ output_type: 'stream', name: 'stdout', text: ['old\n'] }])])).state;
+  const busy = { state: 'running', activity: 'busy', cell: 1 };
+  const cleared = applyEvent(start, { path: 'r.ipynb', cell: { index: 1, source: 'print(x)', outputs: [], execution_count: null }, kernel: busy }).state;
+  eq('a cell starting clears its old outputs, as Jupyter does', cleared.books['r.ipynb'].notebook.cells[1].outputs, []);
+  eq('and the kernel says which cell runs', cleared.books['r.ipynb'].kernel, busy);
+  const printing = applyEvent(cleared, { path: 'r.ipynb', cell: { index: 1, source: ['print(x)'], outputs: [{ output_type: 'stream', name: 'stdout', text: ['1\n'] }], execution_count: null } }).state;
+  eq('output shows while the cell runs (a list source is the same source)',
+     printing.books['r.ipynb'].notebook.cells[1].outputs, [{ output_type: 'stream', name: 'stdout', text: ['1\n'] }]);
+  eq('a cell event without a kernel keeps the kernel', printing.books['r.ipynb'].kernel, busy);
+  eq('the first cell is untouched', printing.books['r.ipynb'].notebook.cells[0], code('x = 1'));
+  const edited = applyEvent(printing, { path: 'r.ipynb', cell: { index: 0, source: 'x = 2', outputs: [{ output_type: 'stream', name: 'stdout', text: ['2\n'] }], execution_count: 3 } }).state;
+  eq('a cell whose source on screen differs is left alone', edited.books['r.ipynb'].notebook.cells[0], code('x = 1'));
+  const elsewhere = applyEvent(printing, { path: 'other.ipynb', cell: { index: 0, source: 'a', outputs: [], execution_count: null } });
+  eq('a notebook the page has not loaded is not added by a cell', Object.keys(elsewhere.state.books), ['r.ipynb']);
+  eq('a cell event moves no tab', tabMove({ path: 'r.ipynb', cell: { index: 0, source: 'x = 1', outputs: [], execution_count: null } }, new Map()), null);
+  eq('the run\'s whole notebook as it starts brings it forward',
+     tabMove({ ...book('r.ipynb', [code('x = 1')]), tool: 'notebook_execute' }, new Map()), 'front');
+}
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all notebook checks pass');

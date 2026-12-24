@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import live as _live
 from . import protocol
 
 CALL_SECONDS = 300             # one notebook_execute call, unless asked otherwise
@@ -136,13 +137,85 @@ def _unrun_hint(nb: Dict[str, Any], cell: int, ran: set) -> Optional[str]:
 
 def restart(kernel: Any) -> str:
     kernel.channel.op("restart")
-    kernel.executed = 0
+    kernel.executed, kernel.begun = 0, True
     kernel.ran.clear()
     try:
         got = protocol.execute(kernel.channel, "", kernel.session, 90, silent=True)
     except protocol.ChannelClosed:
         return "dead"
     return "restarted" if not got["timed_out"] else "dead"
+
+
+#: Words in an error that say a cell could not reach a network service: the code may be right, and
+#: the kernel's network is what failed (stage 328). Measured 2026-12-09: on the user's hub,
+#: OSMnx's call to the Overpass API died on ConnectionRefusedError, which OSMnx 1.9 then reported
+#: as UnboundLocalError ('response' referenced before assignment); the agent rewrote the cell
+#: three times and made a second notebook, none of which could change the network.
+_NETWORK_MARKS = ("Connection refused", "ConnectionRefusedError", "Max retries exceeded",
+                  "NewConnectionError", "Temporary failure in name resolution",
+                  "Name or service not known", "nodename nor servname", "Network is unreachable",
+                  "ConnectTimeout", "Connection timed out", "RemoteDisconnected")
+
+
+def _next_after_error(error: Dict[str, Any], outputs: List[Dict[str, Any]], kernel: Any) -> str:
+    """What a failed cell leaves to do, stated as what the tools can do: fix the cell where it is
+    and go on from it, or, when the error is the network's, that an edit does not change that."""
+    i = error["cell"]
+    text = " ".join([str(error.get("evalue") or "")] + [
+        "\n".join(str(t) for t in o.get("traceback") or []) for o in outputs if o.get("output_type") == "error"])
+    mark = next((m for m in _NETWORK_MARKS if m in text), None)
+    if mark:
+        where = getattr(kernel, "backend", None) or "kernel"
+        return (f"cell {i} could not reach a network service ({mark}): the request left the {where}'s "
+                f"kernel and was not answered, so editing the code does not change it. The user can "
+                f"be told which service and what it refused; another source, or the same request "
+                f"later, may work. notebook_execute(cells='{i}-') goes on from this cell when it does.")
+    return (f"cell {i} can be fixed where it is: notebook_edit(action='patch' or 'replace', index={i}) "
+            f"changes it in the notebook the user sees, then notebook_execute(cells='{i}-') runs it and "
+            f"the cells after it in this kernel, which keeps what the cells before it defined.")
+
+
+STREAM_SECONDS = 0.5     # at most one in-flight output event per cell this often
+STREAM_TEXT = 20_000     # characters of an output's text in one: its end, which is what is new
+#: Characters that one cell's run may send that way. Each event stays in the turn's log for a page that
+#: comes back (stage 361), so a cell that prints or draws for ten minutes shows the rest when it ends.
+STREAM_MOST = 4_000_000
+
+
+def _streamer(rel: str, index: int, source: str, kernel: Any) -> Any:
+    """The output callback for one cell: sends its outputs so far to the pane, at most every
+    ``STREAM_SECONDS``, so a long cell's prints show while it runs without one event per line."""
+    last, sent = [0.0], [0]
+
+    def send(outputs: Any, count: Optional[int]) -> None:
+        now = time.monotonic()
+        if now - last[0] < STREAM_SECONDS or sent[0] >= STREAM_MOST:
+            return
+        last[0] = now
+        shown = outputs()
+        for out in shown:
+            text = "".join(out.get("text") or [])
+            if len(text) > STREAM_TEXT:
+                out["text"] = f"[... {len(text) - STREAM_TEXT} characters before this]\n" + text[-STREAM_TEXT:]
+        sent[0] += len(json.dumps(shown, default=str))
+        _live.cell_event(rel, index, {"cell_type": "code", "source": source, "outputs": shown,
+                                      "execution_count": count}, kernel)
+    return send
+
+
+def _save_cell(target: Path, index: int, source: str, got: Dict[str, Any]) -> None:
+    """Write one cell's outputs into the notebook as it now is on disk, if the cell there still has
+    the source that ran (the user or the agent may have edited it meanwhile)."""
+    from . import NotebookError, load, save, source_of
+
+    try:
+        nb = load(target)
+        if index < len(nb["cells"]) and source_of(nb["cells"][index]) == source:
+            nb["cells"][index]["outputs"] = got["outputs"]
+            nb["cells"][index]["execution_count"] = got["execution_count"]
+            save(target, nb)
+    except (NotebookError, OSError, ValueError):
+        pass                                     # the write after the run tries again
 
 
 def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
@@ -175,15 +248,16 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         installed, install_error = _install(executor, session, code, list(dependencies or []))
     if install_error:
         return {"ok": False, "path": rel, "error": install_error}
-    new_kernel = kernel is None
-    if kernel is None:
+    if kernel is None or not kernel.begun:
         ended = live_kernels.why_ended(ws, rel)
         if ended:
             notes.append(f"the kernel this notebook had was shut down: {ended}. Its variables are gone")
+    if kernel is None:
         chosen = live_kernels.chosen_backend()
         try:
-            kernel, evicted = live_kernels.start(ws, rel, executor=executor,
-                                                 deps_cache=ce.workspace_deps_dir(session))
+            # ensure, not start: the pane may be starting this notebook's kernel right now.
+            kernel, evicted, _new = live_kernels.ensure(ws, rel, executor=executor,
+                                                        deps_cache=ce.workspace_deps_dir(session))
         except live_kernels.KernelUnavailable as exc:
             if live_kernels.chosen_backend() != chosen:
                 # The hub has just said that it does not let this user in (stage 368): in the sandbox, then.
@@ -194,6 +268,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                     "error": f"{exc}. notebook_run still runs the notebook from the top without a kernel."}
         if evicted:
             notes.append(f"to make room, the kernels of {evicted} were shut down")
+    new_kernel, kernel.begun = not kernel.begun, True        # new to the agent, whoever started it
     if not kernel.lock.acquire(timeout=3):
         return {"ok": False, "path": rel, "kernel": kernel.status(),
                 "error": "the kernel is busy with another request (the user may be running a cell "
@@ -209,15 +284,24 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                              kernel.session, 30, silent=True)
         not_carried = kernel.exchange()
         before = _snapshot(ws)
+        _live.run_started(ws, rel)
         for i in picked:
             left = budget - (time.monotonic() - started)
             if left <= 1:
                 timed_out = {"cell": i, "limit_seconds": int(budget), "not_started": True}
                 break
             source = source_of(nb["cells"][i])
+            # The pane follows the run cell by cell (stage 328), not only when the call returns:
+            # the cell clears and its chip says busy as it starts, its output shows as it arrives,
+            # and its outputs are saved into the file as it ends, so a turn that stops mid-run
+            # leaves what ran saved.
+            kernel.current = i
+            shown = {"cell_type": "code", "source": source, "outputs": [], "execution_count": None}
+            _live.cell_event(rel, i, shown, kernel)
             try:
                 got = protocol.execute(kernel.channel, _for_kernel(source), kernel.session, left,
-                                       stop=turn_control.cancel_requested)
+                                       stop=turn_control.cancel_requested,
+                                       on_output=_streamer(rel, i, source, kernel))
             except protocol.ChannelClosed as exc:
                 live_kernels.shutdown(ws, rel)
                 error = {"cell": i, "ename": "KernelDied", "evalue": live_kernels.why_ended(ws, rel) or str(exc)}
@@ -226,6 +310,9 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
             kernel.executed += 1
             kernel.ran.add(i)
             ran.append((i, {"source": source, **got}))
+            _save_cell(target, i, source, got)
+            _live.cell_event(rel, i, {**shown, "outputs": got["outputs"],
+                                      "execution_count": got["execution_count"]}, kernel)
             if got["timed_out"]:
                 try:
                     state_note = _settle(kernel)
@@ -255,6 +342,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         files = _offered(ws, before, rel)
     finally:
         kernel.touch()
+        kernel.current = None
         kernel.lock.release()
     # Written into the notebook as it is now: the user may have edited it meanwhile. A cell whose
     # source changed since it was sent keeps its outputs off, since they describe the old source.
@@ -283,6 +371,9 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         if earlier:
             notes.append(f"this is a new kernel: code cells {earlier[0]}..{earlier[-1]} have not run in "
                          "it, so names they define do not exist yet; run them first or pass cells=''")
+    if error and error.get("ename") != "KernelDied":
+        failed = dict(ran[-1][1]) if ran and ran[-1][0] == error["cell"] else {}
+        out["next"] = _next_after_error(error, failed.get("outputs") or [], live_kernels.get(ws, rel))
     if timed_out:
         out["timed_out"] = timed_out
     if state_note in ("restarted", "dead"):
@@ -313,7 +404,8 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
     return out
 
 
-def kernel_action(*, ws: Path, rel: Optional[str], action: str) -> Dict[str, Any]:
+def kernel_action(*, ws: Path, rel: Optional[str], action: str, session: Optional[str] = None,
+                  executor: Any = None) -> Dict[str, Any]:
     from agent_runtime import live_kernels
 
     action = str(action or "status").strip().lower()
@@ -323,9 +415,34 @@ def kernel_action(*, ws: Path, rel: Optional[str], action: str) -> Dict[str, Any
         return {"ok": False, "error": f"{action} needs the notebook's path"}
     kernel = live_kernels.get(ws, rel)
     if action == "status":
-        return {"ok": True, "path": rel, "kernel": kernel.status() if kernel else {"state": "none"}}
+        if kernel is None:
+            return {"ok": True, "path": rel, "kernel": {"state": "starting" if live_kernels.starting(ws, rel)
+                                                       else "none"}}
+        # Asks the kernel itself where it can (the hub's): a cell run from JupyterLab, a culled kernel.
+        state = kernel.status(probe=True)
+        if state["state"] == "dead":
+            live_kernels.shutdown(ws, rel)
+            return {"ok": True, "path": rel, "kernel": {"state": "none"}, "note": "the kernel had stopped"}
+        return {"ok": True, "path": rel, "kernel": state}
+    if action == "start":
+        # As Jupyter does when a notebook opens. Never at another notebook's expense: a kernel
+        # shut down to make room would lose that notebook's variables.
+        if kernel is not None:
+            return {"ok": True, "path": rel, "kernel": kernel.status()}
+        from agent_runtime import code_execution as ce
+
+        chosen = live_kernels.chosen_backend()
+        try:
+            kernel, _, _ = live_kernels.ensure(ws, rel, executor=executor,
+                                               deps_cache=ce.workspace_deps_dir(session) if session else None,
+                                               evict=False)
+        except live_kernels.KernelUnavailable as exc:
+            if live_kernels.chosen_backend() != chosen:      # the hub does not let them in, as in execute_cells
+                return kernel_action(ws=ws, rel=rel, action=action, session=session, executor=executor)
+            return {"ok": False, "path": rel, "kernel": {"state": "none"}, "error": str(exc)}
+        return {"ok": True, "path": rel, "kernel": kernel.status()}
     if action not in ("interrupt", "restart", "shutdown"):
-        return {"ok": False, "error": "action is one of status, interrupt, restart, shutdown"}
+        return {"ok": False, "error": "action is one of status, start, interrupt, restart, shutdown"}
     if kernel is None:
         return {"ok": True, "path": rel, "kernel": {"state": "none"},
                 "note": "no kernel is running for this notebook; notebook_execute starts one"}

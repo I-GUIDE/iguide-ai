@@ -8,6 +8,12 @@ by calling it a cell.
 
 The text goes to the model through ``step_context``, which the single loop stores in the history
 as a marked message, so the conversation's record holds what the question was about.
+
+Stage 328 adds the notebook the pane shows, ``notebookOpen: {"path"}``, sent with every message
+while one is on screen, with or without a selection. On 2026-12-09 the user had
+hub/Assignment_OSM_completed.ipynb open and asked "Can you fix this notebook"; the agent worked on
+Assignment_OSM_original.ipynb, a different file of the same conversation, and the pane showed none
+of it.
 """
 from __future__ import annotations
 
@@ -16,7 +22,8 @@ import re
 from typing import Any, Dict, List, Mapping, Optional
 
 #: The request fields, camel and snake, as every request field is accepted.
-FIELDS = frozenset({"notebookSelection", "notebook_selection"})
+FIELDS = frozenset({"notebookSelection", "notebook_selection", "notebookOpen", "notebook_open"})
+_OPEN_FIELDS = ("notebookOpen", "notebook_open")
 MAX_CELLS = 20
 # The single loop keeps at most 2,000 characters of one plugin's step note (code_loop
 # STEP_CONTEXT_MAX_CHARS), so the cells are cut to fit, saying so, and notebook_read has the rest.
@@ -27,6 +34,19 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 _SELECTED: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar(
     "notebook_selection", default=None)
+_OPEN: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("notebook_open", default=None)
+
+
+def _clean_path(raw: Any) -> Optional[str]:
+    path = str(raw or "").strip()
+    if not path.lower().endswith(".ipynb") or path.startswith("/") or len(path) > 512:
+        return None
+    return path
+
+
+def clean_open(raw: Any) -> Optional[str]:
+    """The path of the notebook the pane shows, from what a client sent, or ``None``."""
+    return _clean_path(raw.get("path")) if isinstance(raw, Mapping) else None
 
 
 def clean(raw: Any) -> Optional[Dict[str, Any]]:
@@ -34,8 +54,8 @@ def clean(raw: Any) -> Optional[Dict[str, Any]]:
     up to ``MAX_CELLS`` distinct cell indexes (from 0), sorted."""
     if not isinstance(raw, Mapping):
         return None
-    path = str(raw.get("path") or "").strip()
-    if not path.lower().endswith(".ipynb") or path.startswith("/") or len(path) > 512:
+    path = _clean_path(raw.get("path"))
+    if path is None:
         return None
     cells = raw.get("cells")
     if not isinstance(cells, list):
@@ -47,20 +67,65 @@ def clean(raw: Any) -> Optional[Dict[str, Any]]:
 
 
 def read_request(body: Mapping[str, Any]) -> Mapping[str, Any]:
-    for name in FIELDS:
+    out: Dict[str, Any] = {}
+    for name in ("notebookSelection", "notebook_selection"):
         got = clean(body.get(name))
         if got:
-            return {"notebookSelection": got}
-    return {}
+            out["notebookSelection"] = got
+            break
+    for name in _OPEN_FIELDS:
+        path = clean_open(body.get(name))
+        if path:
+            out["notebookOpen"] = {"path": path}
+            break
+    return out
 
 
 def bind_request(fields: Mapping[str, Any]) -> Any:
     token = _SELECTED.set(clean(fields.get("notebookSelection")))
-    return lambda: _SELECTED.reset(token)
+    shown = _OPEN.set(clean_open(fields.get("notebookOpen")))
+
+    def undo() -> None:
+        _OPEN.reset(shown)
+        _SELECTED.reset(token)
+    return undo
 
 
 def current() -> Optional[Dict[str, Any]]:
     return _SELECTED.get()
+
+
+def current_open() -> Optional[str]:
+    return _OPEN.get()
+
+
+def describe_open(session: Optional[str], path: str) -> str:
+    """What the model is told about the notebook on screen: which file, how many cells, and whether
+    its kernel has run anything, so "this notebook" and "go on from where it failed" resolve."""
+    from agent_runtime import live_kernels
+    from agent_runtime.code_execution import resolve_workspace_file
+
+    from . import NotebookError, load
+
+    head = (f"The notebook pane shows {path}; when the user says \"the notebook\" or \"this notebook\" "
+            f"without naming one, they mean it, and notebook_execute runs it in the kernel shown there.")
+    try:
+        target = resolve_workspace_file(session, path)
+        if not target.is_file():
+            return f"{head} It is not in the working directory now."
+        cells = load(target)["cells"]
+        kernel = live_kernels.get(_workspace_of(session), path)
+    except (ValueError, NotebookError, OSError):
+        return head
+    state = (f"its kernel is running and has run {kernel.executed} cell(s)" if kernel is not None
+             else "no kernel is running for it, so nothing it defines exists yet")
+    return f"{head} It has {len(cells)} cells; {state}."
+
+
+def _workspace_of(session: Optional[str]) -> Any:
+    from agent_runtime.code_execution import session_workspace_dir
+
+    return session_workspace_dir(session)
 
 
 def _lines(text: str, limit: int) -> str:
@@ -90,7 +155,7 @@ def _outputs(cell: Mapping[str, Any]) -> List[str]:
     return out
 
 
-def describe(session: Optional[str], selected: Mapping[str, Any]) -> str:
+def describe(session: Optional[str], selected: Mapping[str, Any], limit: int = _TOTAL_CHARS) -> str:
     """The text the model is given about the selection: each cell numbered as the pane numbers it
     (from 1) with its index (from 0, as the tools take it), its source, and its saved outputs."""
     from agent_runtime.code_execution import resolve_workspace_file
@@ -123,11 +188,11 @@ def describe(session: Optional[str], selected: Mapping[str, Any]) -> str:
                      else "It has no saved outputs." if cell.get("cell_type") == "code" else "")
         parts.append("\n".join(b for b in block if b))
     text = "\n\n".join(parts)
-    if len(text) > _TOTAL_CHARS or "more characters)" in text:
+    if len(text) > limit or "more characters)" in text:
         lo, hi = selected["cells"][0], selected["cells"][-1]
         span = str(lo) if lo == hi else f"{lo}-{hi}"
         more = f"\n\nCut to fit; notebook_read(path={path!r}, cells={span!r}) reads them whole."
-        text = text[:_TOTAL_CHARS - len(more)] + more
+        text = text[:limit - len(more)] + more
     return text
 
 
@@ -136,9 +201,17 @@ def step_context(ctx: Any) -> Optional[str]:
     the user asked. Re-read at each step, an edit the agent made would put the cell in front of the
     model again, as if the user had said something new."""
     selected = current()
-    if not selected:
+    shown = current_open()
+    if not selected and not shown:
         return None
     key = "notebook_selection_text"
     if key not in ctx.handles:
-        ctx.handles[key] = describe(ctx.child_thread("codeexec"), selected)
+        session = ctx.child_thread("codeexec")
+        parts = []
+        if shown and (not selected or selected["path"] != shown):
+            parts.append(describe_open(session, shown))
+        if selected:
+            room = _TOTAL_CHARS - sum(len(p) + 2 for p in parts)
+            parts.append(describe(session, selected, room))
+        ctx.handles[key] = "\n\n".join(parts)
     return ctx.handles[key]

@@ -15,17 +15,22 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { useShell } from '../../shell/ShellContext';
 import type { Shell } from '../../shell/plugin';
+import type { PanelRunResult } from '../../panelRun';
+import { copyText, isMenuKey, openMenu, type MenuEntry } from '../../contextMenu';
 import { useStore } from '../../shell/store';
 import { tabKey } from '../../shell/tabs';
 import { HubBrowser } from './HubBrowser';
 import { highlightPython, isPython } from './highlight';
 import { Icon } from './icons';
-import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl, paneNotes, whereLine } from './model';
+import { CELL_ACT_BUTTON, type CellAct, argsFor, cellActValues, cellMenu, cellValues, cellsPhrase, kernelChip, notes, runLine, toolControl, paneNotes, whereLine } from './model';
 import { htmlFrame, htmlHeight, ipynbText, joined, markdownBlocks, shown, spans,
          type NbCell, type Shown } from './nb';
 import { savePlan } from './hub';
-import { BACKEND, KEY, chooseKernel, clearSelection, clickCell, hubWrite, loadKernels, loadPanel, nbStore, openBook, quietRead,
+import { BACKEND, KEY, requestEdit, chooseKernel, clearSelection, clickCell, hubWrite, kernelCall, loadKernels, loadPanel, nbStore, openBook, quietRead,
          showHub } from './store';
+
+/** How often the chip asks how a running kernel is (a run in progress also reports itself). */
+const KERNEL_POLL_MS = 5000;
 
 function Inline({ text }: { text: string }) {
   return <>{spans(text).map((s, i) => s.code ? <code key={i}>{s.t}</code>
@@ -87,14 +92,57 @@ function Output({ s }: { s: Shown }) {
   return <pre className={`nb-out${s.stream === 'stderr' ? ' nb-stderr' : ''}`}>{s.text}</pre>;
 }
 
-/** Runs one declared tool control for the open notebook, marking what is running meanwhile. */
-async function press(shell: Shell, label: string, values: Record<string, string>, line: string,
-                     mark: number | 'all' | null): Promise<void> {
+/** Runs one declared tool control for the open notebook, marking what is running meanwhile.
+ *  Returns what the run answered, or null when the panel declares no such button. */
+export async function press(shell: Shell, label: string, values: Record<string, string>, line: string,
+                            mark: number | 'all' | null): Promise<PanelRunResult | null> {
   const control = toolControl(nbStore.get().panel, label);
-  if (!control) return;
+  if (!control) return null;
   if (mark !== null) nbStore.set((s) => ({ ...s, running: mark }));
-  try { await shell.runTool(BACKEND, control.tool, argsFor(control, values), line); }
+  try { return await shell.runTool(BACKEND, control.tool, argsFor(control, values), line); }
   finally { if (mark !== null) nbStore.set((s) => ({ ...s, running: null })); }
+}
+
+/** Whether a run's answer says the tool did it: ran, and not `ok: false`. */
+function done(res: PanelRunResult | null): boolean {
+  if (!res || res.status !== 'ran') return false;
+  try { return JSON.parse(res.content)?.ok !== false; } catch { return true; }
+}
+
+/** The notebook as an .ipynb file, with its outputs, saved by the browser. */
+export function downloadBook(path: string): void {
+  const book = nbStore.get().books[path];
+  if (!book) return;
+  const blob = new Blob([ipynbText(book)], { type: 'application/x-ipynb+json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = path.split('/').pop() || 'notebook.ipynb';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** Add an empty cell at `at` and open its editor (stage 327). */
+async function addCell(shell: Shell, path: string, at: number, type: 'code' | 'markdown'): Promise<void> {
+  const res = await press(shell, 'Insert cell', { path, index: String(at), cell_type: type },
+                          `Add a ${type === 'code' ? 'code' : 'markdown'} cell at position ${at + 1} of ${path}`, null);
+  if (done(res)) requestEdit(path, at);
+}
+
+/** "+ Code" and "+ Markdown" between two cells, or after the last (stage 327). */
+function AddCell({ path, at, always }: { path: string; at: number; always?: boolean }) {
+  const shell = useShell();
+  const can = useStore(nbStore, (s) => !!toolControl(s.panel, 'Insert cell'));
+  const busy = useStore(nbStore, (s) => s.running !== null);
+  if (!can) return null;
+  const where = always ? 'at the end' : `before cell ${at + 1}`;
+  return (
+    <div className={`nb-add${always ? ' always' : ''}`} role="group" aria-label={`Add a cell ${where}`}>
+      <button type="button" disabled={busy} aria-label={`Add a code cell ${where}`}
+              onClick={() => void addCell(shell, path, at, 'code')}>+ Code</button>
+      <button type="button" disabled={busy} aria-label={`Add a markdown cell ${where}`}
+              onClick={() => void addCell(shell, path, at, 'markdown')}>+ Markdown</button>
+    </div>
+  );
 }
 
 /** Whether a click landed on something of its own (a button, the editor, an output's frame or
@@ -109,7 +157,7 @@ function ownClick(e: MouseEvent): boolean {
   return !!pressedAt && Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > 4;
 }
 
-function Cell({ cell, index, path, shell, python }: { cell: NbCell; index: number; path: string; shell: Shell; python: boolean }) {
+function Cell({ cell, index, total, path, shell, python }: { cell: NbCell; index: number; total: number; path: string; shell: Shell; python: boolean }) {
   const panel = useStore(nbStore, (s) => s.panel);
   const running = useStore(nbStore, (s) => s.running);
   const selected = useStore(nbStore, (s) => !!s.selected && s.selected.path === path && s.selected.cells.includes(index));
@@ -122,6 +170,32 @@ function Cell({ cell, index, path, shell, python }: { cell: NbCell; index: numbe
   const canRun = cell.cell_type === 'code' && !!toolControl(panel, 'Run this cell');
   const canSave = !!toolControl(panel, 'Save cell');
   const n = index + 1;
+  // A cell an add-cell button just made opens in its editor (stage 327).
+  const editAt = useStore(nbStore, (s) => s.editAt);
+  useEffect(() => {
+    if (editAt && editAt.path === path && editAt.index === index) { setDraft(source); requestEdit(path, null); }
+  }, [editAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The cell's right-click menu (stage 327), built when it opens from what the panel declares.
+  const menu = (): MenuEntry[] => cellMenu(cell, index, total, nbStore.get().panel, nbStore.get().running !== null, selected)
+    .map((r) => r === 'sep' ? 'sep' : { label: r.label, hint: r.hint, danger: r.danger, disabled: r.disabled, run: () => act(r.act) });
+  const act = async (a: CellAct) => {
+    if (a === 'edit') { setDraft(source); return; }
+    if (a === 'copy') { await copyText(source); return; }
+    if (a === 'select') { clickCell(path, index, false); return; }
+    if (a === 'delete' && (source.trim() || (cell.outputs || []).length)
+        && !window.confirm(`Delete cell ${n}? ${cell.outputs?.length ? 'Its text and outputs go' : 'Its text goes'} with it.`)) return;
+    const label = CELL_ACT_BUTTON[a];
+    if (!label) return;
+    const values = cellActValues(a, path, index, total, cell);
+    const line = {
+      run: `Run cell ${n} of ${path}`, runFrom: `Run cells ${n} to ${total} of ${path}`, runTo: `Run cells 1 to ${n} of ${path}`,
+      up: `Move cell ${n} of ${path} up`, down: `Move cell ${n} of ${path} down`,
+      retype: `Make cell ${n} of ${path} ${cell.cell_type === 'code' ? 'markdown' : 'code'}`, delete: `Delete cell ${n} of ${path}`,
+    }[a as string] ?? `Add a ${a.startsWith('md') ? 'markdown' : 'code'} cell ${a.endsWith('Above') ? 'above' : 'below'} cell ${n} of ${path}`;
+    const mark = a === 'run' ? index : a === 'runFrom' || a === 'runTo' ? 'all' : null;
+    const res = await press(shell, label, values, line, mark);
+    if (['codeAbove', 'codeBelow', 'mdAbove', 'mdBelow'].includes(a) && done(res)) requestEdit(path, Number(values.index));
+  };
   // A failed save keeps the editor open with the text, and says why (prototype, stage 210.3).
   const save = async () => {
     if (draft === null || draft === source) { setDraft(null); return; }
@@ -142,9 +216,15 @@ function Cell({ cell, index, path, shell, python }: { cell: NbCell; index: numbe
     }
   };
   const failed = (cell.outputs || []).some((o) => o.output_type === 'error');
-  const count = cell.cell_type === 'code' ? (running === index ? '*' : cell.execution_count ?? ' ') : '';
+  // The agent's run marks its cell as Jupyter marks a running one (stage 328), as the pane's own does.
+  const agentOn = useStore(nbStore, (s) => {
+    const k = s.books[path]?.kernel;
+    return !!k && k.activity === 'busy' && k.cell === index;
+  });
+  const on = running === index || agentOn;
+  const count = cell.cell_type === 'code' ? (on ? '*' : cell.execution_count ?? ' ') : '';
   return (
-    <section className={`nb-cell nb-${cell.cell_type}${running === index ? ' nb-running' : ''}${failed ? ' nb-failed' : ''}${selected ? ' nb-selected' : ''}`}
+    <section className={`nb-cell nb-${cell.cell_type}${on ? ' nb-running' : ''}${failed ? ' nb-failed' : ''}${selected ? ' nb-selected' : ''}`}
              aria-label={`Cell ${n}${selected ? ', selected' : ''}`} data-cell={index} tabIndex={0}
              onMouseDown={(e) => {
                pressedAt = { x: e.clientX, y: e.clientY };
@@ -152,8 +232,10 @@ function Cell({ cell, index, path, shell, python }: { cell: NbCell; index: numbe
                if (e.shiftKey && !(e.target as HTMLElement).closest('textarea, input')) e.preventDefault();
              }}
              onClick={(e) => { if (e.detail <= 1 && !ownClick(e)) clickCell(path, index, e.shiftKey); }}
+             onContextMenu={(e) => { if (draft === null || !(e.target as HTMLElement).closest('.nb-edit')) openMenu(e, `Cell ${n}`, menu); }}
              onKeyDown={(e) => {
                if (e.target === e.currentTarget && e.key === 'Enter') { e.preventDefault(); clickCell(path, index, e.shiftKey); }
+               else if (e.target === e.currentTarget && isMenuKey(e)) openMenu(e, `Cell ${n}`, menu);
              }}>
       <div className="nb-gutter">
         {cell.cell_type === 'code' && <span className="nb-count">[{count}]</span>}
@@ -234,6 +316,40 @@ export function NotebookPane({ instance }: { instance?: string }) {
   useEffect(() => {
     if (hubOn && open && shell.live) void loadKernels(shell, open);
   }, [hubOn, open, shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The kernel chip says what the kernel is doing. Opening a notebook starts its kernel, as
+  // Jupyter does: once per notebook and hub kernel choice, so a kernel the idle reaper stopped,
+  // or one that would not start, is not started again and again. While a kernel is up the chip
+  // asks how it is every few seconds (a run in progress also reports itself as it goes).
+  const shownBook = open ? books[open] : undefined;
+  const kernelState = shownBook?.kernel?.state ?? 'none';
+  const choice = kernels && kernels.path === open ? kernels.kernel : '';
+  const startedFor = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open || !shownBook || !shell.live || kernelState !== 'none' || !toolControl(panel, 'Start kernel')) return;
+    const key = `${open}|${choice}`;
+    if (startedFor.current.has(key)) return;
+    startedFor.current.add(key);
+    void kernelCall(shell, open, 'Start kernel');
+  }, [open, !!shownBook, shell.live, kernelState, panel, choice]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!open || !shell.live || kernelState === 'none' || !toolControl(panel, 'Kernel status')) return;
+    const timer = setInterval(() => {
+      if (!document.hidden && nbStore.get().running === null) void kernelCall(shell, open, 'Kernel status');
+    }, KERNEL_POLL_MS);
+    return () => clearInterval(timer);
+  }, [open, shell.live, kernelState === 'none', panel]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The cell a run is on stays in view as the run moves down the notebook (stage 328), unless the
+  // user is typing in a cell.
+  const runCell = shownBook?.kernel?.activity === 'busy' ? shownBook.kernel.cell : undefined;
+  const cellsBox = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const box = cellsBox.current;
+    if (runCell === undefined || runCell === null || !box) return;
+    const typing = document.activeElement;
+    if (typing && box.contains(typing) && /^(TEXTAREA|INPUT)$/.test(typing.tagName)) return;
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    box.querySelector<HTMLElement>(`[data-cell="${runCell}"]`)?.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+  }, [runCell, open]);
   const book = open ? books[open] : undefined;
   const python = isPython(book?.notebook.metadata);
   const paths = Array.from(new Set([...Object.keys(books), ...(list || []).map((n) => n.path)]));
@@ -271,24 +387,16 @@ export function NotebookPane({ instance }: { instance?: string }) {
   }
   const path = book.path;
   const kernel = book.kernel?.state ?? 'none';
+  const chip = kernelChip(book.kernel, running !== null);
   const status = runLine(book.run);
   const has = (label: string) => !!toolControl(panel, label);
-  const download = () => {
-    const blob = new Blob([ipynbText(book)], { type: 'application/x-ipynb+json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = path.split('/').pop() || 'notebook.ipynb';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+  const download = () => downloadBook(path);
   return (
     <div className="viewpane nbpane" onKeyDown={(e) => { if (e.key === 'Escape') clearSelection(); }}>
       <div className="viewpane-head">
         {picker}
-        <span className={`nb-kernel nb-k-${running !== null ? 'busy' : kernel}`}
-              title={kernel === 'running' ? `A live kernel (${book.kernel.backend}) keeps this notebook's variables. ${book.kernel.cells_run ?? 0} cell(s) run in it.`
-                : 'No kernel yet: running a cell starts one.'}>
-          <span className="nb-dot" aria-hidden="true" />{running !== null ? 'busy' : kernel === 'running' ? 'idle' : 'no kernel'}
+        <span className={`nb-kernel nb-k-${chip.kind}`} title={chip.title} role="status">
+          <span className="nb-dot" aria-hidden="true" />{chip.label}
         </span>
         {kernels && kernels.path === path && (
           <select className="nb-kpick" value={kernels.kernel} aria-label="Kernel on JupyterHub"
@@ -333,7 +441,7 @@ export function NotebookPane({ instance }: { instance?: string }) {
                 aria-label="Download the notebook with its outputs" onClick={download}><Icon name="download" /></button>
         {close}
       </div>
-      <div className="nb-cells">
+      <div className="nb-cells" ref={cellsBox}>
         {hubOn && hubShown && <HubBrowser />}
         {notes(panel).map((t) => <p key={t} className="nb-honest">{t}</p>)}
         {whereLine(book.kernel) && <p className="nb-honest">{whereLine(book.kernel)}</p>}
@@ -348,9 +456,13 @@ export function NotebookPane({ instance }: { instance?: string }) {
         {error && <p className="nb-status bad" role="alert">{error}</p>}
         {kernels?.path === path && kernels.error && <p className="nb-status bad" role="alert">{kernels.error}</p>}
         {book.notebook.cells.map((c, i) => (
-          <Cell key={`${path}:${c.id ?? i}`} cell={c} index={i} path={path} shell={shell} python={python} />
+          <div key={`${path}:${c.id ?? i}`}>
+            <AddCell path={path} at={i} />
+            <Cell cell={c} index={i} total={book.notebook.cells.length} path={path} shell={shell} python={python} />
+          </div>
         ))}
         {!book.notebook.cells.length && <p className="viewpane-empty">This notebook has no cells yet.</p>}
+        <AddCell path={path} at={book.notebook.cells.length} always />
       </div>
     </div>
   );

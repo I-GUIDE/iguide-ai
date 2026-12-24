@@ -6,7 +6,8 @@
 // declares it, and its arguments are that control's, filled from the cell. The server runs only
 // what a control declares (panel_run), so a control this page has no button for is simply unused.
 import { type PanelDecl, type ToolButton, toolArgs } from '../../panels';
-import { joined, type NbCell, type NotebookEvent } from './nb';
+import { joined, type KernelState, type NbCell, type NotebookEvent } from './nb';
+import { tidy } from '../../contextMenu';
 
 export interface NbListed { path: string; where: string; file_id?: string }
 
@@ -14,7 +15,20 @@ export interface NbListed { path: string; where: string; file_id?: string }
 export interface NbRun { ok?: boolean; tool?: string; error_cell?: number; timed_out?: boolean; notes?: string[]; error?: string }
 
 /** What the `notebook` stream event carries: a listing, or one notebook whole with its kernel. */
-export type StreamEvent = { notebooks: NbListed[] } | (NotebookEvent & { run?: NbRun });
+export type StreamEvent = { notebooks: NbListed[] } | (NotebookEvent & { run?: NbRun }) | KernelEvent | CellEvent;
+
+/** A kernel's state alone (live.kernel_event): sent after a status or start. */
+export interface KernelEvent { path: string; kernel: KernelState; notebook?: undefined; tool?: undefined; cell?: undefined }
+
+/** One cell as the agent's run leaves it (live.cell_event, stage 328): cleared as it starts, its
+ *  output so far while it runs, its outputs as saved when it ends; with the kernel's state. */
+export interface CellEvent {
+  path: string;
+  cell: { index: number; source: string | string[]; outputs: NbCell['outputs']; execution_count: number | null };
+  kernel?: KernelState;
+  notebook?: undefined;
+  tool?: undefined;
+}
 
 export interface NotebookState {
   /** The conversation's notebooks; null until listed. */
@@ -37,6 +51,29 @@ export function applyEvent(state: NotebookState, ev: StreamEvent): { state: Note
     const list = ev.notebooks;
     const open = state.open ?? (list.length === 1 && list[0].path in state.books ? list[0].path : null);
     return { state: { ...state, list, open }, fresh: false };
+  }
+  if (ev && typeof ev.path === 'string' && !ev.notebook && 'cell' in ev && ev.cell && typeof ev.cell === 'object') {
+    // One cell of a run (stage 328). It replaces the cell on screen only while that cell still has
+    // the source that ran: a cell the user is editing, or one an edit moved, is left alone, and the
+    // notebook the call sends when it returns settles it either way.
+    const book = state.books[ev.path];
+    if (!book) return { state, fresh: false };
+    const { index, source, outputs, execution_count } = ev.cell;
+    const cells = book.notebook.cells;
+    const here = cells[index];
+    const same = !!here && here.cell_type === 'code' && joined(here.source) === joined(source);
+    const next = same
+      ? cells.map((c, i) => (i === index ? { ...c, outputs: outputs || [], execution_count } : c))
+      : cells;
+    return { state: { ...state, books: { ...state.books, [ev.path]: {
+      ...book, notebook: same ? { ...book.notebook, cells: next } : book.notebook,
+      kernel: ev.kernel && typeof ev.kernel === 'object' ? ev.kernel : book.kernel } } }, fresh: false };
+  }
+  if (ev && typeof ev.path === 'string' && !ev.notebook && ev.kernel && typeof ev.kernel === 'object') {
+    // Only the kernel changed: the view stays as it is, and a notebook not shown yet is not added.
+    const book = state.books[ev.path];
+    return { state: book ? { ...state, books: { ...state.books, [ev.path]: { ...book, kernel: ev.kernel } } } : state,
+             fresh: false };
   }
   if (!ev || typeof ev.path !== 'string' || !ev.notebook || !Array.isArray(ev.notebook.cells)) {
     return { state, fresh: false };
@@ -62,7 +99,7 @@ export type TabMarks = Map<string, 'behind' | 'front'>;
  *  a tab behind the one you are looking at, once a turn: close it and it stays closed. A listing
  *  touches no tab. Updates `marks`. */
 export function tabMove(ev: StreamEvent, marks: TabMarks): 'front' | 'behind' | null {
-  if (!ev || 'notebooks' in ev || typeof ev.path !== 'string' || !ev.path) return null;
+  if (!ev || 'notebooks' in ev || typeof ev.path !== 'string' || !ev.path || !ev.notebook) return null;
   const had = marks.get(ev.path);
   if (CHANGES.includes(ev.tool || '')) {
     if (had === 'front') return null;
@@ -165,7 +202,7 @@ export function argsFor(button: ToolButton, values: Record<string, string>): Rec
     if (!whole) continue;
     const raw = values[whole[1]] ?? '';
     if (!raw.trim()) { delete out[k]; continue; }
-    out[k] = k === 'index' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
+    out[k] = (k === 'index' || k === 'to') && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
   }
   return out;
 }
@@ -198,3 +235,92 @@ export function runLine(run: NbRun | null | undefined): string | null {
   if (run.ok) return null;
   return run.error ? `The run did not start: ${run.error.slice(0, 300)}` : 'The run did not finish.';
 }
+
+/** The kernel chip: what the kernel is doing now. Busy while the pane runs a cell, or while the
+ *  server says a request holds the kernel (the agent's run, a restart) or the hub says it is busy
+ *  (a cell run from JupyterLab); starting while one starts; no kernel only when there is none. */
+export function kernelChip(k: KernelState | undefined, paneRunning: boolean):
+    { kind: 'busy' | 'running' | 'starting' | 'none'; label: string; title: string } {
+  const state = k?.state ?? 'none';
+  const where = k?.backend === 'hub' ? 'on JupyterHub' : k?.backend ? `(${k.backend})` : '';
+  if (state === 'running') {
+    const ran = `${k?.cells_run ?? 0} cell(s) run in it.`;
+    if (paneRunning || k?.activity === 'busy') {
+      const cell = typeof k?.cell === 'number' ? `Running cell ${k.cell + 1}. ` : '';
+      return { kind: 'busy', label: 'busy', title: `${cell}The kernel ${where} is running code. ${ran}`.replace(/  +/g, ' ') };
+    }
+    if (k?.activity && k.activity !== 'idle') {
+      return { kind: 'starting', label: k.activity, title: `The kernel ${where} is ${k.activity}.`.replace(/  +/g, ' ') };
+    }
+    return { kind: 'running', label: 'idle', title: `A live kernel ${where} keeps this notebook's variables. ${ran}`.replace(/  +/g, ' ') };
+  }
+  if (paneRunning) return { kind: 'busy', label: 'busy', title: 'Starting a kernel to run the cell.' };
+  if (state === 'starting') return { kind: 'starting', label: 'starting', title: 'The kernel is starting.' };
+  return { kind: 'none', label: 'no kernel',
+           title: k?.error ? `No kernel: ${k.error}` : 'No kernel yet: running a cell starts one.' };
+}
+
+// --- the cell menu and the add-cell buttons (stage 327) --------------------------------------
+
+export type CellAct = 'run' | 'runFrom' | 'runTo' | 'edit' | 'codeAbove' | 'codeBelow' | 'mdAbove' | 'mdBelow'
+  | 'up' | 'down' | 'retype' | 'copy' | 'select' | 'delete';
+export type CellMenuRow = { act: CellAct; label: string; disabled?: string; danger?: boolean; hint?: string } | 'sep';
+
+/** What a cell's right-click menu offers, from what the panel declares. A row the panel gives no
+ *  button for is left out; one that cannot run now says why. */
+export function cellMenu(cell: NbCell, index: number, total: number, panel: PanelDecl | null | undefined,
+                         busy: boolean, selected: boolean): CellMenuRow[] {
+  const has = (label: string) => !!toolControl(panel, label);
+  const wait = busy ? 'Wait for the running cell to finish' : undefined;
+  const code = cell.cell_type === 'code';
+  const n = index + 1;
+  const rows: CellMenuRow[] = [];
+  if (code && has('Run this cell')) rows.push({ act: 'run', label: `Run cell ${n}`, disabled: wait });
+  if (code && has('Run from here') && index < total - 1) rows.push({ act: 'runFrom', label: `Run cells ${n} to ${total}`, disabled: wait });
+  if (code && has('Run up to here') && index > 0) rows.push({ act: 'runTo', label: `Run cells 1 to ${n}`, disabled: wait });
+  rows.push('sep');
+  if (has('Save cell')) rows.push({ act: 'edit', label: 'Edit', hint: 'double-click', disabled: wait });
+  if (has('Insert cell')) {
+    rows.push({ act: 'codeAbove', label: 'Insert code cell above', disabled: wait },
+              { act: 'codeBelow', label: 'Insert code cell below', disabled: wait },
+              { act: 'mdAbove', label: 'Insert markdown cell above', disabled: wait },
+              { act: 'mdBelow', label: 'Insert markdown cell below', disabled: wait });
+  }
+  rows.push('sep');
+  if (has('Move cell')) {
+    rows.push({ act: 'up', label: 'Move up', disabled: wait || (index === 0 ? 'It is the first cell' : undefined) },
+              { act: 'down', label: 'Move down', disabled: wait || (index >= total - 1 ? 'It is the last cell' : undefined) });
+  }
+  if (has('Change cell type') && (code || cell.cell_type === 'markdown')) {
+    rows.push({ act: 'retype', label: code ? 'Change to markdown' : 'Change to code', disabled: wait });
+  }
+  rows.push('sep');
+  rows.push({ act: 'copy', label: 'Copy the cell\'s text' });
+  rows.push({ act: 'select', label: selected ? 'Remove from the chat\'s selection' : 'Select for the chat',
+              hint: 'click' });
+  if (has('Delete cell')) rows.push('sep', { act: 'delete', label: 'Delete cell', danger: true, disabled: wait });
+  return tidy(rows);
+}
+
+/** The values a cell menu row's button is filled from. */
+export function cellActValues(act: CellAct, path: string, index: number, total: number, cell: NbCell): Record<string, string> {
+  const base = cellValues(path, index, cell);
+  switch (act) {
+    case 'runFrom': return { ...base, last: String(total - 1) };
+    case 'codeAbove': return { path, index: String(index), cell_type: 'code' };
+    case 'codeBelow': return { path, index: String(index + 1), cell_type: 'code' };
+    case 'mdAbove': return { path, index: String(index), cell_type: 'markdown' };
+    case 'mdBelow': return { path, index: String(index + 1), cell_type: 'markdown' };
+    case 'up': return { path, index: String(index), to: String(index - 1) };
+    case 'down': return { path, index: String(index), to: String(index + 1) };
+    case 'retype': return { ...base, cell_type: cell.cell_type === 'code' ? 'markdown' : 'code' };
+    default: return base;
+  }
+}
+
+/** The panel button each row presses, or null for a row the page does itself. */
+export const CELL_ACT_BUTTON: Partial<Record<CellAct, string>> = {
+  run: 'Run this cell', runFrom: 'Run from here', runTo: 'Run up to here',
+  codeAbove: 'Insert cell', codeBelow: 'Insert cell', mdAbove: 'Insert cell', mdBelow: 'Insert cell',
+  up: 'Move cell', down: 'Move cell', retype: 'Change cell type', delete: 'Delete cell',
+};

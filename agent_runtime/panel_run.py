@@ -106,6 +106,19 @@ def _check_args(button: Mapping[str, Any], args: Any,
     return clean
 
 
+def only_looks(plugin_id: str, tool: str, args: Any) -> bool:
+    """Whether this call is a read that the page repeats (a button declared ``record: false``), as the
+    notebook pane's look at its kernel every few seconds. It takes none of the places that turns and
+    buttons share (stage 392). Only a button of the deployment's own plugins can say so."""
+    from agent_runtime import plugins
+
+    try:
+        button = declared_button(plugins.registry().get(plugin_id), tool, args)
+    except Exception:  # noqa: BLE001 - a user's plugin, or none
+        return False
+    return bool(button) and button.get("record", True) is False
+
+
 def _ledger(name: str, args: Mapping[str, Any], call_id: str, text: str) -> List[Dict[str, Any]]:
     from agent_runtime.supervisor.graph import _ledger_rows
 
@@ -235,7 +248,10 @@ def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
     if getattr(result, "status", None) == "error" and text.startswith("NOT RUN:"):
         logger.info("Panel run refused: %s.%s", plugin_id, tool)
         return {"status": "refused", "reason": text, "tool": tool}
-    append_session_actions(thread_id, _ledger(tool, clean, call_id, text))
+    if (button or {}).get("record", True) is not False:
+        # A button declared record: false (a status poll) leaves no row: the agent's next turn
+        # would read the same answer once per poll.
+        append_session_actions(thread_id, _ledger(tool, clean, call_id, text))
     logger.info("Panel run: %s.%s (%d event(s))", plugin_id, tool, len(events))
     return {"status": "ran", "tool": tool, "args": clean, "callId": call_id,
             "ok": getattr(result, "status", None) != "error", "content": text,
@@ -243,4 +259,4 @@ def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
                        if e.get("event") in registry.stream_events()]}
 
 
-__all__ = ["PEER", "PanelRunError", "declared_button", "run"]
+__all__ = ["PEER", "PanelRunError", "declared_button", "only_looks", "run"]

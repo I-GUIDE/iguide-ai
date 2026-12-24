@@ -53,8 +53,11 @@ def press(tool, **args):
 
 def notebook_events(out):
     # The trace adds who sent it and its place in the stream.
+    # A run also sends each cell alone as it goes (stages 325 and 328): those are not a view of
+    # the whole notebook.
     return [{k: v for k, v in e["data"].items() if k not in ("agent", "sequence")}
-            for e in out["events"] if e["event"] == live.EVENT]
+            for e in out["events"] if e["event"] == live.EVENT
+            and ("notebook" in e["data"] or "notebooks" in e["data"])]
 
 
 def write_notebook(name, cells):
@@ -152,12 +155,38 @@ def test_save_cell_replaces_the_source_and_the_panel_gets_the_saved_file():
     assert rows and rows[-1]["via"] == "panel", "the agent's next turn knows the user saved it"
 
 
-def test_save_cell_cannot_delete_or_insert():
+def test_the_page_edits_only_through_a_declared_button():
+    # Until stage 327 Save was the page's only edit, and an insert or a delete was refused. The
+    # add-cell buttons and the cell menu declare those now; a patch, which no button sends, is
+    # still refused.
     write_notebook("a.ipynb", [code("x = 1")])
-    for action in ("delete", "insert"):
-        with pytest.raises(panel_run.PanelRunError, match="sends action='replace'"):
-            panel_run.run("notebook", "notebook_edit", {"path": "a.ipynb", "action": action,
-                                                        "index": 0}, thread_id=THREAD)
+    with pytest.raises(panel_run.PanelRunError, match="does not send new_text, old_text"):
+        panel_run.run("notebook", "notebook_edit", {"path": "a.ipynb", "action": "patch", "index": 0,
+                                                    "old_text": "1", "new_text": "2"}, thread_id=THREAD)
+    with pytest.raises(panel_run.PanelRunError, match="sends action="):
+        panel_run.run("notebook", "notebook_edit", {"path": "a.ipynb", "action": "patch", "index": 0},
+                      thread_id=THREAD)
+
+
+def test_the_cell_menu_inserts_moves_retypes_and_deletes_cells():
+    path = write_notebook("a.ipynb", [code("a = 1"), code("b = 2", [{"output_type": "stream", "name": "stdout",
+                                                                   "text": ["2\n"]}])])
+    press("notebook_edit", path="a.ipynb", action="insert", index=1, cell_type="markdown")
+    cells = json.loads(path.read_text())["cells"]
+    assert [c["cell_type"] for c in cells] == ["code", "markdown", "code"] and nbp.source_of(cells[1]) == ""
+    out, got = press("notebook_edit", path="a.ipynb", action="move", index=2, to=0)
+    cells = json.loads(path.read_text())["cells"]
+    assert got["moved"] == 2 and got["to"] == 0
+    assert nbp.source_of(cells[0]) == "b = 2" and cells[0]["outputs"], "a moved cell keeps its outputs"
+    [view] = notebook_events(out)
+    assert nbp.source_of(view["notebook"]["cells"][0]) == "b = 2", "the pane gets the moved notebook"
+    press("notebook_edit", path="a.ipynb", action="replace", index=2, source="a = 1", cell_type="markdown")
+    assert json.loads(path.read_text())["cells"][2]["cell_type"] == "markdown"
+    press("notebook_edit", path="a.ipynb", action="delete", index=1)
+    assert [nbp.source_of(c) for c in json.loads(path.read_text())["cells"]] == ["b = 2", "a = 1"]
+    by_label = {c["label"]: c for c in nbp.PLUGIN.panel["controls"] if c.get("type") == "button"}
+    assert by_label["Run from here"]["args"]["cells"] == "{index}-{last}"
+    assert by_label["Run up to here"]["args"]["cells"] == "0-{index}"
 
 
 def test_the_kernel_buttons_send_only_interrupt_or_restart():
@@ -178,13 +207,15 @@ def test_run_this_cell_and_run_all_in_the_live_kernel_write_outputs_the_panel_sh
                                       code("print('after')")])
     out, got = press("notebook_execute", path="a.ipynb", cells="0")
     assert got["ok"] and [c["index"] for c in got["ran"]] == [0]
-    [view] = notebook_events(out)
+    # The whole notebook as the run starts (stage 328), so the pane has it before its cells come.
+    [started, view] = notebook_events(out)
+    assert started["tool"] == "notebook_execute" and "run" not in started
     assert view["run"] == {"ok": True, "tool": "notebook_execute"} and view["kernel"]["state"] == "running"
     assert view["notebook"]["cells"][0]["outputs"][0]["text"] == ["42\n"]
     assert view["notebook"]["cells"][1]["outputs"] == []
 
     out, got = press("notebook_execute", path="a.ipynb", restart=True)
-    [view] = notebook_events(out)
+    [_, view] = notebook_events(out)
     assert not got["ok"] and view["run"]["error_cell"] == 1 and view["run"]["ok"] is False
     err = view["notebook"]["cells"][1]["outputs"][0]
     assert err["output_type"] == "error" and err["ename"] == "NameError"

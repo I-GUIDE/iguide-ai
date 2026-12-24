@@ -14,6 +14,7 @@ import {
   type TraceLine } from './agentClient';
 import { host } from './shell/host';
 import { MainPanes } from './shell/MainPanes';
+import { ContextMenuHost } from './components/ContextMenu';
 import { closeTab, openTab, showChat as chatBeside, type Tabs, baseKey } from './shell/tabs';
 import { ShellProvider, SlotList } from './shell/ShellContext';
 import type { Shell, ShellFile, TurnCtx, TurnHooks, TurnRequest, UploadHooks } from './shell/plugin';
@@ -1085,6 +1086,7 @@ export default function App() {
   return (
     <ShellProvider shell={shell}>
     <SlotList name="app.effects" />
+    <ContextMenuHost />
     <div className={`app ${mapVisible ? 'map-on' : 'chat-only'}${alone ? ' pane-alone' : ''}${resizing ? ' resizing' : ''}${REPLAY_KEY ? ' replay-capture' : ''}`}>
       {REPLAY_KEY && <ReplayStrip meta={replayMeta} verdict={replayVerdict} error={replayError} />}
       {TRY_RUN && <TryStrip run={TRY_RUN} cfg={cfg} />}
