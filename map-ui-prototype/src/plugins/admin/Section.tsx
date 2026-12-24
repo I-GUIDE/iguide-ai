@@ -80,7 +80,7 @@ function Changes() {
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   useGrow(box, task, 12);
-  const attached = useAttached();
+  const attached = useAttached(about?.sees);
   const github = useGitHub();
   const limit = limitOf(about);
 

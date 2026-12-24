@@ -114,7 +114,7 @@ function Change({ id }: { id: string }) {
           </div>
         )}
         <Pictures.Provider value={picture}>
-          <Conversation blocks={blocks} state={state} proposed={!!job?.pr_url} over={over ? pull?.state : ''} views={views} left={left} hidden={!talk}
+          <Conversation blocks={blocks} state={state} proposed={!!job?.pr_url} over={over ? pull?.state : ''} sees={about?.sees} views={views} left={left} hidden={!talk}
                         draft={draft} onView={setPicked}
                         onSay={say} onStop={() => void act(stopRun)} />
         </Pictures.Provider>

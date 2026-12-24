@@ -124,7 +124,7 @@ def _raster(path: Path) -> Iterator[str]:
 
     with rasterio.open(path) as raster:
         where = f"{raster.crs}, bounds {tuple(raster.bounds)}, no data {raster.nodata}" if raster.crs else \
-            "with no place on the map. A picture cannot be seen here"
+            "with no place on the map. If it is a picture, look_at says what is on it, where you have that tool"
         yield f"raster: {raster.width} x {raster.height} pixels, {raster.count} band(s) of {raster.dtypes[0]}, {where}"
 
 

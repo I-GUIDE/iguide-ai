@@ -145,6 +145,7 @@ class Job:
     heard: int = 0                   # how many of ``messages`` the engine has been given (stage 348)
     question: Dict[str, Any] = field(default_factory=dict)       # what the engine asks the admin, until it is answered
     tried: List[Dict[str, Any]] = field(default_factory=list)    # what it asked the changed agent, and the answers
+    shown: List[Dict[str, Any]] = field(default_factory=list)    # the last picture of each view of the page (stage 408)
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
 
@@ -863,7 +864,8 @@ def _goes_on(job: Job, short: _Short) -> bool:
 def _found(job: Job) -> str:
     """Where the last round left the change, for whoever goes on with it."""
     if job.question:
-        return f"You asked the admin:\n{job.question.get('question')}"
+        seen = [f"{n}. {p['shows'] or p['picture']} ({p['picture']})" for n, p in enumerate(job.question.get("pictures") or [], 1)]
+        return "\n".join([f"You asked the admin:\n{job.question.get('question')}", *(["They were shown:", *seen] if seen else [])])
     if job.verdict:
         return f"The gate's last verdict: {job.verdict}" \
                + ("" if job.verdict == "pass" else "\n" + admin_gate.findings(job.report))
@@ -1335,15 +1337,17 @@ def _checks_s() -> Optional[float]:
 
 def about() -> Dict[str, Any]:
     """What a change is proposed to here, what it may touch at most (the page needs a grader of its own),
-    how long the checks take, why no change can be made, "" when one can, and whether a pull request opens for
-    an admin who has connected no account."""
+    whether a model here can see a picture, how long the checks take, why no change can be made, "" when one can,
+    and whether a pull request opens for an admin who has connected no account."""
     from agent_runtime import admin_frontend
+    from agent_runtime.plugins.packages import look_at_image
 
     try:
         repo, why = repo_name(), cannot_carry()
     except AdminRunError as exc:                 # misconfigured: said here, not at the first run
         repo, why = "", str(exc)
     return {"repo": repo, "base": base_branch(), "scope": widest_scope(), "page": admin_frontend.enabled(),
+            "sees": not look_at_image.why_not(),
             "checks_s": _checks_s(), "why_not": why, "shared_token": bool((os.getenv(TOKEN_ENV) or "").strip())}
 
 

@@ -9,18 +9,19 @@ This plugin binds one tool, ``look_at_image``, that reads an uploaded image (png
 webp, up to 8 MB) and asks a vision model about it. The vision model is built with
 ``executor_factory.build_llm(provider="lumen", model=...)`` so the model proxy and Lumen's rules
 apply, and the image is sent as a base64 data URL in one ``HumanMessage``. The model is the
-``AGENT_VISION_MODEL`` environment variable, default ``gemma-4-31b-it``.
+``AGENT_VISION_MODEL`` environment variable, default ``gemma-4-31b-it``, and ``AGENT_VISION_PROVIDER``
+names another provider than Lumen for it. Admin mode looks at its screenshots through ``ask`` (stage 408).
 
-The tool is offered only while Lumen is offered (dev and local mode), because it depends on a
-Lumen vision model.
+The tool is offered only while Lumen is offered (dev and local mode), unless another provider is named.
 """
 from __future__ import annotations
 
 import base64
 import json
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
+from agent_runtime import model_proxy
 from agent_runtime.executor_factory import build_llm, lumen_offered
 from agent_runtime.file_store import get_file_record, resolve_file_id
 from agent_runtime.plugins.manifest import BOTH, Plugin
@@ -42,7 +43,20 @@ DEFAULT_VISION_MODEL = "gemma-4-31b-it"
 
 def vision_model() -> str:
     """The vision model to use, from AGENT_VISION_MODEL, default ``gemma-4-31b-it``."""
-    return os.getenv("AGENT_VISION_MODEL", DEFAULT_VISION_MODEL)
+    return os.getenv("AGENT_VISION_MODEL") or DEFAULT_VISION_MODEL
+
+
+def _provider() -> str:
+    return (os.getenv("AGENT_VISION_PROVIDER") or "lumen").strip().lower()
+
+
+def why_not() -> str:
+    """Why no model here can look at a picture, or ``""``."""
+    if _provider() != "lumen":
+        return "" if os.getenv("AGENT_VISION_MODEL") else "AGENT_VISION_MODEL is not set"
+    if not lumen_offered():
+        return "AGENT_VISION_PROVIDER is not set, and Lumen is offered in dev and local mode only"
+    return "" if os.getenv("LUMEN_API_KEY") or model_proxy.enabled() else "LUMEN_API_KEY is not set"
 
 
 def media_type(data: bytes) -> str:
@@ -69,6 +83,27 @@ def _answer_text(reply: Any) -> str:
     return str(content or "")
 
 
+def _refused(data: bytes) -> str:
+    """Why ``data`` cannot be sent to a model, or ``""``."""
+    if len(data) > MAX_IMAGE_BYTES:
+        return "the file is over 8 MB; attach a smaller image"
+    return "" if media_type(data) else "the file is not an image; this tool reads png, jpeg, gif and webp"
+
+
+def ask(question: str, pictures: Sequence[bytes]) -> str:
+    """What the vision model answers to ``question`` about ``pictures``, in their order. Raises ``ValueError``
+    for one it cannot be sent, and what the provider raised."""
+    from langchain_core.messages import HumanMessage
+
+    blocks: List[Dict[str, Any]] = [{"type": "text", "text": question}]
+    for data in pictures:
+        if _refused(data):
+            raise ValueError(_refused(data))
+        blocks.append({"type": "image_url", "image_url": {"url": f"data:{media_type(data)};base64,{base64.b64encode(data).decode('ascii')}"}})
+    model = build_llm(provider=_provider(), model=vision_model())
+    return _answer_text(model.invoke([HumanMessage(content=blocks)]))
+
+
 def _tools(ctx: Any) -> List[Any]:
     from langchain_core.tools import StructuredTool
 
@@ -90,27 +125,10 @@ def _tools(ctx: Any) -> List[Any]:
             data = path.read_bytes()
         except Exception as exc:  # noqa: BLE001 - a read failure is reported to the model
             return json.dumps({"ok": False, "error": f"could not read the file: {exc}"})
-        if len(data) > MAX_IMAGE_BYTES:
-            return json.dumps({"ok": False,
-                               "error": "the file is over 8 MB; attach a smaller image"})
-        kind = media_type(data)
-        if not kind:
-            return json.dumps({"ok": False,
-                               "error": "the file is not an image; this tool reads png, jpeg, "
-                                        "gif and webp"})
-        model_name = vision_model()
+        if _refused(data):
+            return json.dumps({"ok": False, "error": _refused(data)})
         try:
-            model = build_llm(provider="lumen", model=model_name)
-            from langchain_core.messages import HumanMessage
-
-            b64 = base64.b64encode(data).decode("ascii")
-            message = HumanMessage(content=[
-                {"type": "text", "text": question},
-                {"type": "image_url", "image_url": {"url": f"data:{kind};base64,{b64}"}},
-            ])
-            reply = model.invoke([message])
-            return json.dumps({"ok": True, "file_id": file_id, "model": model_name,
-                               "answer": _answer_text(reply)})
+            return json.dumps({"ok": True, "file_id": file_id, "model": vision_model(), "answer": ask(question, [data])})
         except Exception as exc:  # noqa: BLE001 - a model failure is reported to the model
             return json.dumps({"ok": False,
                                "error": f"the vision model could not answer ({exc}); describe "
@@ -124,8 +142,7 @@ def _tools(ctx: Any) -> List[Any]:
 
 
 def _when(ctx: Any) -> bool:
-    return lumen_offered()
-
+    return _provider() != "lumen" or lumen_offered()
 
 
 def _describe(tool, args, name):
@@ -138,5 +155,5 @@ def _describe(tool, args, name):
 PLUGIN = Plugin(
     id="look_at_image", peers=BOTH, order=100, tools=_tools, when=_when, offer="install", describe=_describe,
     about="reads an image the user attached with a vision model and answers a question about it",
-    enabled_by="Lumen is offered (dev and local mode)",
+    enabled_by="Lumen is offered (dev and local mode), or AGENT_VISION_PROVIDER names another provider",
 )

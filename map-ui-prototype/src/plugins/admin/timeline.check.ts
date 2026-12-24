@@ -1,6 +1,6 @@
 // Admin mode's run pane, read from what the server recorded (stage 174). Run: npm run check:admin
 import { returnAddress, takeReturn } from './github';
-import { buildRows, callSummary, callVerb, lastPicture, parseDiff, pictureOf, resultSummary, runawayText, type AdminEvent } from './timeline';
+import { buildRows, callSummary, callVerb, captionOf, lastPicture, parseDiff, pictureOf, resultSummary, runawayText, type AdminEvent } from './timeline';
 import { FINAL, STOPPABLE, told, type AdminJob, type GateReport, type Person, type Pull, type Said } from './api';
 import { byRole, extras, limitFrom, mayOf, nameOf, named, no, rules, yes } from './access';
 import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, handOver, handOverCheck, isMoving, layout, limitOf, newest, placesOf, plain, problemOf, sentence, standing, standingOf, tally, titleOf, viewsOf, waitsFor, type Block } from './standing';
@@ -323,6 +323,27 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
   eq('which are of that question alone', ends([...asks, e('user', { text: 'No' }), e('state', { state: 'queued' }), e('state', { state: 'needs_input', error: 'It wrote nothing' })]).pop(),
     ['It wrote nothing', undefined]);
   eq('a stretch of work says how often it was tried', tally(buildRows([call('a', 'write_file'), call('b', 'try_change'), call('c', 'try_change')])), 'wrote 1 file, tried it twice');
+}
+
+// --- stage 408: what the admin is shown of the page ---------------------------------------------
+{
+  let n = 0;
+  const e = (kind: string, more: object = {}): AdminEvent => ({ n: (n += 1), t: n, kind, ...more }) as AdminEvent;
+  const view = { picture: '4.png', before: '3.png', steps: [{ click: 'Tools' }], part: '', phone: true };
+  eq('a picture says what it is of', [captionOf(view), captionOf({ picture: '1.png' }), captionOf({ ...view, shows: 'The ring' })],
+    ['Click \u201cTools\u201d, at a phone\u2019s width', 'The page', 'The ring']);
+  const reported = [e('state', { state: 'working' }), e('say', { text: 'It has a ring now.' }), e('shown', { pictures: [view] }), e('engine', { ok: true }), e('state', { state: 'grading' })];
+  eq('the page before and after stands under the report', conversation('', buildRows(reported)).map((b) => (b.type === 'shown' ? b.pictures : b.type)),
+    ['said', [view], 'checks']);
+  const pictures = [{ picture: '1.png', shows: 'The ring' }];
+  const asks = (more: object) => [e('question', { question: 'Which?', ...more }), e('engine', { ok: false }), e('state', { state: 'needs_input', error: 'Which?' })];
+  const ends = (events: AdminEvent[]) => conversation('', buildRows(events)).filter((b) => b.type === 'end').map((b: any) => [b.options, b.pictures]);
+  eq('a question has its pictures, and the one after it has its own', ends([...asks({ options: ['This'], pictures }), e('user', { text: 'This' }), ...asks({ options: [] })]),
+    [[['This'], pictures], [undefined, undefined]]);
+  eq('a look at a picture reads as what was asked of it', [callVerb('look_at', true), callSummary('look_at', { pictures: ['attached/sketch.png', '4.png'], question: 'What differs?' }),
+    resultSummary('look_at', { ok: true, looks: 'x' }), resultSummary('look_at', { ok: false, error: 'it did not answer' })],
+  ['Looking at', 'sketch.png, 4.png: What differs?', '', 'it did not answer']);
+  eq('and is counted', tally(buildRows([e('say', { text: '', calls: [{ id: 'l', name: 'look_at', args: {} }] })])), 'looked at pictures once');
 }
 
 // --- stage 357: a change goes on after its pull request is open -----------------------------------

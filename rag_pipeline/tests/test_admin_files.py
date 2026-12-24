@@ -197,7 +197,7 @@ def _make(path, kind):
     ("gpkg", ["map layer towns: 1 features, Point, EPSG:4326", "map layer cities", "Urbana,POINT (-88.2 40.1)"]),
     ("parquet", ["map layer: 1 features, EPSG:4326", "Urbana,POINT (-88.2 40.1)"]),
     ("tif", ["raster: 4 x 3 pixels, 1 band(s) of uint8, EPSG:32616, bounds (0.0, 0.0, 40.0, 30.0)"]),
-    ("png", ["raster: 4 x 3 pixels", "A picture cannot be seen here"]),
+    ("png", ["raster: 4 x 3 pixels", "look_at says what is on it"]),
 ])
 @pytest.mark.filterwarnings("ignore")
 def test_what_a_file_holds_is_read_whatever_kind_it_is(tmp_path, kind, holds):

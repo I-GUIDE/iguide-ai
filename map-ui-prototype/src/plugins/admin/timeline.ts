@@ -17,8 +17,12 @@ export interface AdminEvent {
   index?: number;
   /** How many of the run's messages the engine has been told. */
   messages?: number;
-  question?: string; options?: string[];
+  question?: string; options?: string[]; pictures?: Shown[];
 }
+
+/** A kept picture of the page, as the admin is shown it (stage 408). `shows`: what it is, in the engine's words;
+ *  otherwise it is of the view that `steps`, `part` and `phone` name, and `before` is that view without the change. */
+export interface Shown { picture: string; shows?: string; before?: string; steps?: Record<string, unknown>[]; part?: string; phone?: boolean }
 
 export interface ToolRow {
   type: 'tool'; key: string; name: string; args: Record<string, unknown>; t: number;
@@ -39,7 +43,9 @@ export type Row =
   | { type: 'user'; key: string; text: string; round: number; t: number; index?: number }
   | { type: 'heard'; key: string; messages: number; t: number }
   /** The engine's one question to the admin, which ends its round. */
-  | { type: 'question'; key: string; text: string; options: string[]; t: number }
+  | { type: 'question'; key: string; text: string; options: string[]; pictures?: Shown[]; t: number }
+  /** What the page looks like with the change as the engine left it. */
+  | { type: 'shown'; key: string; pictures: Shown[]; t: number }
   | ToolRow;
 
 /** The rows of the timeline, in the order things happened. A result is put on its call's row,
@@ -69,7 +75,8 @@ export function buildRows(events: AdminEvent[]): Row[] {
     else if (e.kind === 'committed') rows.push({ type: 'note', key, text: `Committed ${(e.head || '').slice(0, 12)} on ${e.branch || 'a branch'}${e.partial ? ' (what was written before it broke off, not graded)' : ''}`, t: e.t });
     else if (e.kind === 'user' && e.text) rows.push({ type: 'user', key, text: e.text, round: e.round || 2, t: e.t, index: e.index });
     else if (e.kind === 'heard') rows.push({ type: 'heard', key, messages: e.messages || 0, t: e.t });
-    else if (e.kind === 'question' && e.question) rows.push({ type: 'question', key, text: e.question, options: e.options || [], t: e.t });
+    else if (e.kind === 'question' && e.question) rows.push({ type: 'question', key, text: e.question, options: e.options || [], pictures: e.pictures, t: e.t });
+    else if (e.kind === 'shown' && e.pictures?.length) rows.push({ type: 'shown', key, pictures: e.pictures, t: e.t });
     else if (e.kind === 'carried') {
       const n = (e.files || []).length;
       rows.push({ type: 'note', key, text: n ? `Carried the change so far into the clone: ${n} file${n === 1 ? '' : 's'}` : 'There was no change to carry; starting from the base', t: e.t });
@@ -94,7 +101,7 @@ const VERBS: Record<string, [string, string]> = {
   add_architecture_entry: ['Recording why', 'Recorded why'],
   run_package_tests: ['Testing', 'Tested'], run_tests: ['Testing', 'Tested'],
   check_change: ['Checking', 'Checked'], run_frontend_checks: ['Checking', 'Checked'],
-  try_change: ['Trying', 'Tried'], open_page: ['Opening the page', 'Opened the page'], ask_admin: ['Asking you', 'Asked you'],
+  try_change: ['Trying', 'Tried'], open_page: ['Opening the page', 'Opened the page'], look_at: ['Looking at', 'Looked at'], ask_admin: ['Asking you', 'Asked you'],
 };
 export function callVerb(name: string, running = false): string {
   return VERBS[name]?.[running ? 0 : 1] || name.replace(/_/g, ' ');
@@ -121,6 +128,7 @@ export function callSummary(name: string, args: Record<string, unknown>): string
     case 'try_change': return `\u201c${str(args.message)}\u201d`;
     case 'open_page': return [...(Array.isArray(args.steps) ? args.steps : []).map(stepSummary), args.part && `read \u201c${str(args.part)}\u201d`,
       args.phone && 'at a phone\u2019s width'].filter(Boolean).join(', ');
+    case 'look_at': return `${(Array.isArray(args.pictures) ? args.pictures : []).map((p) => str(p).replace(/^attached\//, '')).join(', ')}: ${str(args.question)}`;
     case 'ask_admin': return str(args.question);
     default: return Object.entries(args).map(([k, v]) => `${k}=${str(v).slice(0, 40)}`).join(', ');
   }
@@ -135,6 +143,10 @@ export const pictureOf = (row: Row): string => {
   const made = row.type === 'tool' && row.name === 'open_page' ? (row.result?.value as { picture?: unknown } | null | undefined)?.picture : '';
   return typeof made === 'string' ? made : '';
 };
+
+/** What a picture that is shown to the admin is of: the engine's own words, or how that view is reached. */
+export const captionOf = (s: Shown): string =>
+  (s.shows || callSummary('open_page', { steps: s.steps, part: s.part, phone: s.phone }) || 'The page').replace(/^./, (c) => c.toUpperCase());
 
 /** The picture of the last look in a stretch of work. An earlier one would show what is no longer so. */
 export const lastPicture = (rows: Row[]): string => {
@@ -163,7 +175,7 @@ export function resultSummary(name: string, value: unknown): string {
     case 'check_change': return r.ok ? 'in order' : (r.reasons || []).join('; ') || 'not in order';
     case 'try_change': return usedTools((r.calls || []).map((c: { tool: string }) => c.tool));
     case 'open_page': return r.cut_off_at_an_edge?.length ? `cut off at an edge: ${r.cut_off_at_an_edge.join(', ')}` : 'no errors';
-    case 'ask_admin': return '';
+    case 'look_at': case 'ask_admin': return '';
     default: return r.ok === false ? 'failed' : 'done';
   }
 }

@@ -438,6 +438,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 405 | [One command tries every tool on a server](#stage-405) | 2026-12-23 | The plan wants every analysis tool to have passed one live call on staging, and nothing made those calls; trying them here showed three tools that failed without a word the model can use |
 | 406 | [Seven pull requests of the prototype come together with dsh](#stage-406) | 2026-12-24 | The prototype server ran work (stages 325 to 328, 332, 334, 335) that dsh did not have, so moving the server to dsh would have taken features away |
 | 407 | [In a change's history, a file folds by itself](#stage-407) | 2026-12-24 | Folding a file that was opened in an admin run's history folded the whole history |
+| 408 | [Admin mode works on how the page looks, and shows it](#stage-408) | 2026-12-24 | The engine of admin mode kept pictures of the page that it never saw. The admin found them in the steps of its work, and never the page as it was |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -33640,3 +33641,46 @@ right.
 page as it was. `check:admin` could not have seen this, because it holds what the page makes of a change's record and presses nothing.
 
 **Tests.** `browser:admin` (3). Full suite: 8,702 passed, 0 failed.
+
+## Stage 408 — Admin mode works on how the page looks, and shows it {#stage-408}
+
+**Why.** The maintainer asked for it: "let the admin mode visually revise and design the frontend according to the request and make it able to ask for confirmation or report
+changes by taking screenshots". Since stage 350 the engine opens the page it changed. It read the text and the sizes on it, and the picture went into a step of its work, two
+presses away. Nobody looked at the picture before the admin did. A question to the admin was words only, and a report said "it has a ring now" and showed nothing.
+
+**It sees.** The engine's model reads text only, and the maintainer chose it. So a second model looks (`Eyes` in `admin_ask.py`), the one that `look_at_image` already asks about
+users' pictures: Lumen's `gemma-4-31b-it`. `open_page` returns what it says as `looks`. It is told the request in the admin's own words and the steps that were done, and is asked
+what somebody with an eye for design would notice. `look_at` puts the engine's own question to it about up to four pictures: those that were kept, and what the admin attached, so
+that a sketch can be compared with the page. Before, an attached picture was only its size in pixels. Whatever goes wrong with this model costs its impression and nothing else.
+
+**Before and after.** Where a change is to the page's own files, `open_page` opens the page as it was as well, with the same steps, on the same changed agent. The two pictures go
+to the model that sees and to the admin. What the old page does not have, such as a button that the change adds, is told as `not_there_before` and is no fault. The old page is
+built once in a round, and looked at once for each view.
+
+**A part from close by.** With `part`, the picture is of that part and a little around it, at twice the pixels. The trial below put a ring of 4 pixels around the send button, and
+in a picture of the whole window it was hard to see.
+
+**The question.** `ask_admin` takes `pictures`, each with a few words on what it shows. The card on the page shows them above the answers, a press makes one large, and the next
+round is told which pictures were shown under which words. The prompt says when: the task leaves the look open, or the admin wants to see it first. The files hold only the last
+of several designs, so the notes to the next round say how each was made.
+
+**The report.** When the engine ends with a report, the last picture of each view goes with it, at most four, with the page before beside it (`shown` in the timeline). A picture
+of an earlier version does not: each is kept with the fingerprint of the files that it was made from. An answer such as "as it is, then" changes no file, so the pictures before
+it are still right.
+
+**Which model looks.** `AGENT_VISION_MODEL` names it, as before, and `AGENT_VISION_PROVIDER` another provider than Lumen. Lumen is offered in dev and local mode only, so a
+deployment where people sign in names one. Without a model that sees, the engine has no `look_at` and its prompt does not speak of one. Before and after, the questions with
+pictures and the report work without it.
+
+**In a real browser.** A ring around the send button was opened with the page's image (stage 214) and the browser's (stage 208). The first look took 39 s, which builds the page
+twice and starts the changed agent. The next one, at a phone's width, took 7 s. `browser:admin` holds the question and the report as an admin sees them.
+
+**Seeded task S5** (`gis_harness/admin_seeded.py`) asks for three cards in an empty chat, and to be shown two designs first. It is done when the change passes its checks, the
+page has the cards, and a question came with two pictures.
+
+**What it leaves.** The model that sees was a stand-in in all of this, because this machine has no key for Lumen. How good its impressions are is not measured. The page before is
+shown with the changed agent behind it, so a change to both shows the page's part only. The pictures stay with the run. They are not added to the pull request, because the
+repository is public.
+
+**Tests.** `test_admin_looks.py` (16), `test_admin_browser.py` (+1), `test_admin_seeded.py` (+1), `check:admin` (+5), `browser:admin` (+6). 18 deliberate mistakes in what they
+hold, each noticed. Full suite: 8,720 passed, 0 failed.

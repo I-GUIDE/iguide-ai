@@ -1,6 +1,6 @@
 # Reviewing the development branch
 
-The branch `dsh` is to be merged into `dev` for release 1.0. It holds 496 commits and changes 835 files, so it
+The branch `dsh` is to be merged into `dev` for release 1.0. It holds 498 commits and changes 837 files, so it
 is reviewed by risk (decided on 22 December 2026): first the code that was there before and has changed, then the new
 code that holds keys, runs code or reaches outside, then admin mode, then everything else.
 
@@ -12,9 +12,9 @@ one section.
 |---|---|---|---|
 | **1.** What was there before and has changed | [1.1 The agent](#11-the-agent) | 57 | +4,771 −3,228 |
 |  | [1.2 The server](#12-the-server) | 1 | +751 −1,495 |
-|  | [1.3 The page](#13-the-page) | 45 | +2,953 −1,912 |
+|  | [1.3 The page](#13-the-page) | 45 | +2,962 −1,912 |
 |  | [1.4 Search, extraction, embeddings, the MCP server](#14-search-extraction-embeddings-the-mcp-server) | 29 | +429 −114 |
-|  | [1.5 How it is run](#15-how-it-is-run) | 20 | +1,121 −92 |
+|  | [1.5 How it is run](#15-how-it-is-run) | 20 | +1,123 −92 |
 |  | [1.6 Moved out of the way: the CLI agents](#16-moved-out-of-the-way-the-cli-agents) | 7 | +28 −14 |
 |  | [1.7 Tests that were there and changed](#17-tests-that-were-there-and-changed) | 61 | +2,453 −999 |
 | **2.** New: what holds keys, runs code or reaches outside | [2.1 The gateway's front](#21-the-gateways-front) | 17 | +3,203 |
@@ -23,19 +23,19 @@ one section.
 |  | [2.4 A network for code (off in every release)](#24-a-network-for-code-off-in-every-release) | 13 | +2,205 |
 |  | [2.5 The user's JupyterHub](#25-the-users-jupyterhub) | 17 | +4,514 |
 |  | [2.6 The tests of Part 2](#26-the-tests-of-part-2) | 56 | +15,023 |
-| **3.** New: admin mode | [3.1 The server's side](#31-the-servers-side) | 18 | +8,898 |
-|  | [3.2 The page](#32-the-page) | 22 | +2,970 |
-|  | [3.3 Its tests and measurements](#33-its-tests-and-measurements) | 22 | +8,931 |
-| **4.** New: everything else | [4.1 Plugins](#41-plugins) | 34 | +8,411 |
+| **3.** New: admin mode | [3.1 The server's side](#31-the-servers-side) | 18 | +9,050 |
+|  | [3.2 The page](#32-the-page) | 22 | +3,026 |
+|  | [3.3 Its tests and measurements](#33-its-tests-and-measurements) | 23 | +9,231 |
+| **4.** New: everything else | [4.1 Plugins](#41-plugins) | 34 | +8,428 |
 |  | [4.2 The loop and what a conversation keeps](#42-the-loop-and-what-a-conversation-keeps) | 12 | +4,934 |
 |  | [4.3 What people make and share](#43-what-people-make-and-share) | 46 | +6,193 −18 |
-|  | [4.4 The page's new files](#44-the-pages-new-files) | 113 | +18,165 |
+|  | [4.4 The page's new files](#44-the-pages-new-files) | 114 | +18,257 |
 |  | [4.5 Measurements and a comparison](#45-measurements-and-a-comparison) | 42 | +5,389 −36 |
 |  | [4.6 The other new tests](#46-the-other-new-tests) | 143 | +25,370 |
-|  | [4.7 Documents](#47-documents) | 21 | +26,597 −475 |
+|  | [4.7 Documents](#47-documents) | 21 | +26,667 −475 |
 |  | [4.8 Large jobs](#48-large-jobs) | 4 | +655 |
 
-Lines are counted at `3599dc3` (23 December 2026) against `dev` at `26f5b67`, which has not moved since the branch
+Lines are counted at `6ceb508` (23 December 2026) against `dev` at `26f5b67`, which has not moved since the branch
 began. This file is not counted.
 
 ## Before you start
@@ -221,7 +221,7 @@ git diff --color-moved=dimmed-zebra origin/dev...origin/dsh -- api/server.py gat
 
 ### 1.3 The page
 
-45 files, 2,953 lines added, 1,912 removed.
+45 files, 2,962 lines added, 1,912 removed.
 
 The page became a shell with named places, and what belongs to one kind of result is a plugin that fills them. The map
 is the first (134, 160). `npm run check:shell` fails when the shell loads a plugin's code directly.
@@ -240,7 +240,7 @@ Paths are in `map-ui-prototype/`.
 | `src/sessionStore.ts` | +51 −3 | A conversation kept in the browser knows about a turn that is still running (361) |
 | `src/main.tsx` | +21 −5 | The plugins are there before the page is drawn (134) |
 | `vite.config.ts` | +4 −1 | The development server listens on its machine only (389) |
-| `src/styles.css` | +890 −100 | Styles of the new parts, and of the chat on a phone (364) |
+| `src/styles.css` | +897 −100 | Styles of the new parts, and of the chat on a phone (364) |
 | `src/components/TopNav.tsx`, `src/components/TopNav.platform.tsx`, `src/uiVariant.ts` | +51 −87 | The bar has no tabs any more. One button shows and hides the panel at the left (146, 150) |
 | `src/components/DemoPanel.tsx`, `src/components/ExampleEditor.tsx`, `src/userExamples.ts`, `src/userExamples.check.ts` | +184 −67 | Workflows that people share (367), and the tools that one needs (225) |
 | `src/components/AccountBadge.tsx`, `src/auth.ts`, `src/auth.check.ts` | +44 −17 | "No access" became a way to ask for it (365) |
@@ -251,7 +251,7 @@ Paths are in `map-ui-prototype/`.
 | `src/plugins/map/AgentMap.tsx`, `src/plugins/map/LeftPanel.tsx`, `src/plugins/map/layerLoad.ts`, `src/plugins/map/layerLoad.check.ts` | +88 −10 | Moved with the map (160) and changed: the map reopens where it was left (161), layers have groups (219), and layers of a turn arrive in their order (361) |
 | `src/plugins/map/analysis.ts`, `src/mapFit.ts`, `src/plugins/map/palette.ts`, `src/plugins/map/palette.check.ts`, `src/plugins/map/routeGeometry.ts`, `src/plugins/map/routeGeometry.check.ts`, `src/plugins/map/toDeckLayer.ts` | +2 −16 | Moved (160). At most the path of an import changed |
 | `src/codeRun.check.ts`, `src/components/foldTrace.check.ts`, `src/conversations.check.ts`, `src/files.check.ts`, `src/replay.check.ts`, `src/restore.check.ts` | +65 −12 | More cases in checks that were there |
-| `package.json`, `README.md`, `.gitignore`, `scripts/check-hook-deps.mjs`, `scripts/replay-shots.ts` | +110 −19 | The new checks have their commands. No package was added or changed |
+| `package.json`, `README.md`, `.gitignore`, `scripts/check-hook-deps.mjs`, `scripts/replay-shots.ts` | +112 −19 | The new checks have their commands. No package was added or changed |
 
 **Look at**
 
@@ -304,7 +304,7 @@ git diff -M origin/dev...origin/dsh -- rag_pipeline extractors services MCP_serv
 
 ### 1.5 How it is run
 
-20 files, 1,121 lines added, 92 removed.
+20 files, 1,123 lines added, 92 removed.
 
 The gateway's services are in the compose file, and start only with `--profile gateway`. Without it the agent answers
 the page itself, as before. What a release allows is one file, its profile (153, 365).
@@ -326,7 +326,7 @@ git diff -M origin/dev...origin/dsh -- docker-compose.yml rag_pipeline/Dockerfil
 | `.github/workflows/verify.yml`, `scripts/offline.sh`, `scripts/count_network_attempts.c` | +154 −10 | The checks on GitHub: every test folder, every check of the page, and a run fails when a test tried to reach another machine (390) |
 | `scripts/run_agent_api_dev.sh` | +6 −1 | Starts a developer's agent on its machine only, in local mode (389) |
 | `deploy/agent-watchdog.sh`, `deploy/install-watchdog.sh` | +7 −8 | Comments only |
-| `.env.example` | +64 −61 | Settings that left (171, 372) and came (365, 370) |
+| `.env.example` | +66 −61 | Settings that left (171, 372) and came (365, 370) |
 | `requirements.txt` | +9 | `cryptography` (207) and `ipykernel` (210) |
 | `.dockerignore`, `.gitignore` | +8 | The profiles go into the image (153). `gateway.env` is never committed |
 
@@ -640,7 +640,7 @@ what the change can touch.
 
 ### 3.1 The server's side
 
-18 files, 8,898 lines added.
+18 files, 9,050 lines added.
 
 Start with the gate. Everything else may fail; the gate may not pass what it should not.
 
@@ -654,16 +654,16 @@ Paths are in `agent_runtime/`, except those that start with `deploy/` or `api/`.
 | File | Lines | What it is |
 |---|---|---|
 | `admin_gate.py` | +2,201 | **The grade.** Which files a change may touch (`PROTECTED`, `HELD`), the tests of the version before the change, and what a new plugin's code may reach (133, 189, 213, 319) |
-| `admin_run.py` | +1,408 | A run from the request to the pull request, and how it goes on after a restart (168, 346) |
-| `admin_engine.py` | +1,266 | The agent that writes the change, and its tools (173) |
+| `admin_run.py` | +1,412 | A run from the request to the pull request, and how it goes on after a restart (168, 346) |
+| `admin_engine.py` | +1,285 | The agent that writes the change, and its tools (173) |
 | `admin_containers.py` | +340 | The containers that grade and try a change (353) |
 | `admin_try.py`, `admin_try_boot.py`, `admin_page_build.mjs` | +688 | The changed agent, started so that the admin can use it (345, 349) |
 | `admin_door.py` | +249 | The one way out that a tried change has. It holds the keys, and the change does not (345) |
-| `admin_browser.py`, `admin_browser_run.py` | +480 | A browser that opens the changed page (350) |
+| `admin_browser.py`, `admin_browser_run.py` | +491 | A browser that opens the changed page (350), and takes its pictures (408) |
 | `admin_frontend.py`, `deploy/admin-frontend.Dockerfile` | +441 | The grade of a change to the page (214) |
 | `admin_pull.py` | +374 | The pull request, and how a change goes on after it is open (357) |
 | `github_link.py` | +360 | Each admin's own GitHub account (207) |
-| `admin_ask.py` | +411 | What the agent asks the changed agent, and the admin (348) |
+| `admin_ask.py` | +529 | What the agent asks the changed agent, the changed page, a model that sees pictures, and the admin (348, 350, 408) |
 | `admin_files.py` | +149 | Files that the admin attaches. They go into a change only when the agent copies them there (358) |
 | `runaway_reply.py` | +242 | A model's reply that repeats itself without end is stopped (305) |
 | `api/admin_routes.py` | +289 | The routes, for admins only |
@@ -677,7 +677,7 @@ Paths are in `agent_runtime/`, except those that start with `deploy/` or `api/`.
 - Nothing here merges or approves a pull request.
 
 **Held by** `test_admin_gate*.py` (four files), `test_admin_run*.py`, `test_admin_try.py`, `test_admin_containers.py`,
-`test_admin_pull.py`, `test_github_link.py`
+`test_admin_pull.py`, `test_admin_ask.py`, `test_admin_browser.py`, `test_admin_looks.py`, `test_github_link.py`
 
 **Still open**
 
@@ -688,7 +688,7 @@ Paths are in `agent_runtime/`, except those that start with `deploy/` or `api/`.
 
 ### 3.2 The page
 
-22 files, 2,970 lines added.
+22 files, 3,026 lines added.
 
 A change is shown as a conversation, with what it came to beside it (347). A changed page is shown in a frame that has
 no access to the admin's own session (349).
@@ -704,9 +704,9 @@ Paths are in `map-ui-prototype/src/`.
 |---|---|---|
 | `tryFrame.ts` | +243 | The frame that holds a page nobody has reviewed. The one file here that guards something |
 | `tryPage.tsx`, `tryRun.ts`, `tryRun.check.ts`, `components/TryStrip.tsx`, `plugins/admin/TryView.tsx` | +353 | Trying a change from the page (345, 349) |
-| `plugins/admin/standing.ts`, `plugins/admin/timeline.ts`, `plugins/admin/timeline.check.ts` | +992 | What the page says about a change, without any drawing. `npm run check:admin` holds it |
+| `plugins/admin/standing.ts`, `plugins/admin/timeline.ts`, `plugins/admin/timeline.check.ts` | +1,033 | What the page says about a change, without any drawing. `npm run check:admin` holds it |
 | `plugins/admin/People.tsx`, `plugins/admin/access.ts` | +188 | Who may use the agent, and who asked to (365) |
-| `plugins/admin/*` (11 files) | +1,194 | The section, the conversation, its steps and views, the routes, the GitHub account |
+| `plugins/admin/*` (11 files) | +1,209 | The section, the conversation, its steps and views, the routes, the GitHub account |
 
 **Look at**
 
@@ -716,7 +716,7 @@ Paths are in `map-ui-prototype/src/`.
 
 ### 3.3 Its tests and measurements
 
-22 files, 8,931 lines added.
+23 files, 9,231 lines added.
 
 ```bash
 git diff -M origin/dev...origin/dsh --diff-filter=A -- 'rag_pipeline/tests/test_admin_*' \
@@ -728,8 +728,8 @@ Paths are in `rag_pipeline/tests/`, except those that start with `gis_harness/` 
 
 | File | Lines | What it is |
 |---|---|---|
-| `test_admin_*.py` (16 files), `test_github_link.py`, `test_runaway_reply.py` | +7,488 | One file for each part, named after it |
-| `gis_harness/admin_*.py` (2 files), `tests/test_admin_*.py` (2 files) | +1,443 | Measures how often a run succeeds: designed tasks, and past stages done again (215, 216, 351) |
+| `test_admin_*.py` (17 files), `test_github_link.py`, `test_runaway_reply.py` | +7,749 | One file for each part, named after it |
+| `gis_harness/admin_*.py` (2 files), `tests/test_admin_*.py` (2 files) | +1,482 | Measures how often a run succeeds: designed tasks, and past stages done again (215, 216, 351) |
 
 ## Part 4. New: everything else
 
@@ -738,7 +738,7 @@ says so. What Part 1 changed uses most of them, so you will have met their names
 
 ### 4.1 Plugins
 
-34 files, 8,411 lines added.
+34 files, 8,428 lines added.
 
 A plugin is a set of tools with all that belongs to them: when they are offered, what is said about them, what is
 checked before and after a call. A plugin in this repository runs in the agent. A user's own runs in the sandbox only
@@ -758,7 +758,7 @@ Paths are in `agent_runtime/`, except those that start with `api/`.
 | `plugins/manifest.py`, `plugins/hookspecs.py`, `plugins/context.py` | +803 | What a plugin is, and the points where it takes part in a turn (107, 137 to 144) |
 | `plugins/host.py` | +665 | The registry. It resolves the tools and asks the guards. When a guard fails, the call is refused |
 | `plugins/builtin.py`, `plugins/builtin_phrases.py` | +1,102 | The plugins for the tools that were there before (107, 322) |
-| `plugins/packages/*` (16 files) | +3,210 | Plugins in folders of their own: the map (138), notebooks (192, 210) and eight small ones (131) |
+| `plugins/packages/*` (16 files) | +3,227 | Plugins in folders of their own: the map (138), notebooks (192, 210) and eight small ones (131) |
 | `plugins/profile.py` | +375 | What a release has, and its rules (153, 365) |
 | `plugins/catalog.py`, `plugins/local.py`, `plugins/__init__.py` | +408 | The list for people (110, 369), and plugins of a machine's owner (233) |
 | `tool_limits.py`, `tool_phrases.py`, `tool_schema.py`, `request_errors.py` | +751 | Time limits (141), words for a call (322), shorter descriptions, a failed model request (142) |
@@ -853,7 +853,7 @@ Paths are in `agent_runtime/`, except those that start with `api/`, `skills/`, `
 
 ### 4.4 The page's new files
 
-113 files, 18,165 lines added.
+114 files, 18,257 lines added.
 
 The shell, and the page's plugins in `src/plugins/`. The one for admin mode is in section 3.2.
 
@@ -875,7 +875,7 @@ Paths are in `map-ui-prototype/`.
 | `src/plugins/tools/*`, `src/components/Plugin*.tsx` (2 files), `src/components/Skills*.tsx`, `src/components/Rules*.tsx`, `src/components/ComputeEnv*.tsx`, `src/components/Item*.tsx` (2 files), `src/components/DiffLines.tsx`, `src/skills*.ts` (2 files), `src/rules.ts`, `src/computeEnv*.ts` (2 files), `src/tool*.ts` (5 files) | +2,788 | The Tools section: switches, settings, skills, rules (115 to 126, 193.12) |
 | `src/catalogue*.ts` (2 files), `src/components/Catalogue*.tsx`, `src/components/Review*.tsx` (2 files), `src/components/ReasonButton.tsx`, `src/components/reviewQueue.ts` | +611 | What people share, and the moderators' queue (367) |
 | `src/plugins/*` (15 files) | +1,363 | The small ones: create mode (122), workflows, auto approval (329), notifications (330), map buttons (221), the hub's files and code on the hub (193.5, 193.9), satellite embeddings |
-| `scripts/*` (7 files) | +963 | The checks in a real browser, and the one that keeps plugins out of the shell |
+| `scripts/*` (8 files) | +1,055 | The checks in a real browser, and the one that keeps plugins out of the shell |
 | `package-lock.json` | +5,100 | Written by npm: the versions that the page is built from (388). Not to be read |
 | `src/*` (16 files) | +1,122 | Parts of the chat: the list of chats (146), files that wait (178), a question's buttons (108), editing a message (183), asking for access (365) |
 
@@ -937,7 +937,7 @@ Paths are in `rag_pipeline/tests/`, except those that start with `tests/`.
 
 ### 4.7 Documents
 
-21 files, 26,597 lines added, 475 removed.
+21 files, 26,667 lines added, 475 removed.
 
 ```bash
 git diff -M origin/dev...origin/dsh -- docs AGENTS.md README.md rag_pipeline/tests/README.md
@@ -945,9 +945,9 @@ git diff -M origin/dev...origin/dsh -- docs AGENTS.md README.md rag_pipeline/tes
 
 | File | Lines | What it is |
 |---|---|---|
-| `AGENTS.md` | +1,181 −125 | The rules that hold now. Read it before the code |
-| `docs/agent-architecture-changes.md` | +21,509 −7 | Each stage: why, what was measured, what was not done. To look things up in |
-| `docs/DEPLOYMENT.md` | +300 −1 | How to deploy, with the gateway, the hub and the GitHub App |
+| `AGENTS.md` | +1,188 −125 | The rules that hold now. Read it before the code |
+| `docs/agent-architecture-changes.md` | +21,568 −7 | Each stage: why, what was measured, what was not done. To look things up in |
+| `docs/DEPLOYMENT.md` | +304 −1 | How to deploy, with the gateway, the hub and the GitHub App |
 | `docs/plugin-system-plan.md` | +2,037 | The plan that the plugins, create mode and admin mode were built from |
 | `docs/persistent-state.md` | +106 −16 | What is stored where, and what deletes it |
 | `docs/system-components.md` | +39 −31 | The parts of the system, and why the gateway is separate from the agent |

@@ -3,7 +3,8 @@
 import { type ClipboardEvent, type DragEvent, useState } from 'react';
 import { AttachButton, AttachChip } from '../../components/Attach';
 
-export function useAttached() {
+/** `sees`: a model of the server's can look at a picture (stage 408). */
+export function useAttached(sees = false) {
   const [files, setFiles] = useState<File[]>([]);
   const add = (more: File[]) => setFiles((had) => [...had, ...more]);
   const take = (e: ClipboardEvent | DragEvent, from: DataTransfer) => {
@@ -24,7 +25,7 @@ export function useAttached() {
         {files.map((f, i) => (
           <AttachChip key={`${f.name}:${i}`} name={f.name} size={f.size} onRemove={() => setFiles((had) => had.filter((_, j) => j !== i))} />
         ))}
-        {files.some((f) => /^image\/(?!tiff)/.test(f.type)) && <p className="adm-note">It cannot look at a picture. Say in words what is on it.</p>}
+        {!sees && files.some((f) => /^image\/(?!tiff)/.test(f.type)) && <p className="adm-note">It cannot look at a picture. Say in words what is on it.</p>}
       </div>
     ),
   };

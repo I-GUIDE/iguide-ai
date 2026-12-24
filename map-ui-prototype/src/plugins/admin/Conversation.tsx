@@ -7,7 +7,7 @@ import { useGrow } from '../../components/useGrow';
 import { FINAL, STOPPABLE } from './api';
 import { useAttached } from './attached';
 import { type Block, type View, checkTitle, duration, isMoving, newest, plain, sentence, standing, standingOf, tally } from './standing';
-import { Markdown, Picture, Step } from './steps';
+import { Markdown, Picture, Pictured, Step } from './steps';
 import { callSummary, callVerb, lastPicture } from './timeline';
 
 const Spinner = () => <span className="tl-spinner" aria-hidden="true" />;
@@ -75,6 +75,7 @@ function End({ block, now, offers }: { block: Extract<Block, { type: 'end' }>; n
       <strong>{state === 'rejected' ? 'It is still the change that did not pass'
         : state === 'needs_input' && !now ? 'It waited for your answer' : standing(state).words}</strong>
       {state !== 'stopped' && <Markdown text={state === 'rejected' ? plain(block.text) : said} />}
+      {block.pictures && <Pictured pictures={block.pictures} />}
       <Offers offers={offers} />
     </div>);
 }
@@ -103,11 +104,11 @@ type Draft = { text: string } | null;
 type OnSay = (text: string, files?: File[]) => Promise<boolean>;
 
 /** `over`: how the change's pull request ended on GitHub, once it has. */
-function Say({ state, over, draft, onSay, onStop }: { state: string; over?: string; draft: Draft; onSay: OnSay; onStop(): void }) {
+function Say({ state, over, sees, draft, onSay, onStop }: { state: string; over?: string; sees?: boolean; draft: Draft; onSay: OnSay; onStop(): void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  const attached = useAttached();
+  const attached = useAttached(sees);
   const ask = ASK[state] || 'Say how to go on';
   useGrow(box, text || ask, 6);
   useEffect(() => {
@@ -147,8 +148,8 @@ function Say({ state, over, draft, onSay, onStop }: { state: string; over?: stri
   );
 }
 
-export function Conversation({ blocks, state, proposed, over, views, left, hidden, draft, onSay, onStop, onView }: {
-  blocks: Block[]; state: string; proposed: boolean; over?: string; hidden: boolean; draft: Draft;
+export function Conversation({ blocks, state, proposed, over, sees, views, left, hidden, draft, onSay, onStop, onView }: {
+  blocks: Block[]; state: string; proposed: boolean; over?: string; sees?: boolean; hidden: boolean; draft: Draft;
   /** The views there are, and the one beside the conversation. */
   views: View[]; left: View | null;
   onSay: OnSay; onStop(): void; onView(view: View): void;
@@ -186,6 +187,7 @@ export function Conversation({ blocks, state, proposed, over, views, left, hidde
                 {b.unread && <p className="adm-note">{READ[state] || 'It ended before it read this. It reads it when it goes on.'}</p>}
               </div>);
             case 'work': return <Work key={b.key} block={b} live={b === last && state === 'working'} />;
+            case 'shown': return <Pictured key={b.key} pictures={b.pictures} />;
             case 'said': return <Markdown key={b.key} text={b.text} />;
             case 'checks': return <Verdict key={b.key} block={b} beside={left === 'checks'} offers={b === last ? offers[state]?.() : undefined} />;
             case 'note': return <p key={b.key} className="adm-note">{b.text}</p>;
@@ -194,7 +196,7 @@ export function Conversation({ blocks, state, proposed, over, views, left, hidde
         })}
         {quiet && <p className="adm-now" role="status"><Spinner /><span>{standingOf(state, proposed).words}</span></p>}
       </div>
-      <Say state={state} over={over} draft={draft} onSay={(text, files) => { follow.current = true; return onSay(text, files); }} onStop={onStop} />
+      <Say state={state} over={over} sees={sees} draft={draft} onSay={(text, files) => { follow.current = true; return onSay(text, files); }} onStop={onStop} />
     </section>
   );
 }

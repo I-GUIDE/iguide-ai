@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import socketserver
+import struct
 import subprocess
 import tempfile
 import threading
@@ -208,6 +209,14 @@ def test_which_functions_an_error_names():
     assert beside.names(stack) == "drawLayer" and beside.names(None) == "", "a library's are shortened and say nothing"
 
 
+def test_a_close_up_of_a_part_stays_in_the_window():
+    spec = {"width": 390, "height": 800}
+    assert beside.close_up([{"x": 100, "y": 200, "width": 30, "height": 10}, {"x": 160, "y": 190, "width": 30, "height": 10}], spec) == {
+        "x": 76, "y": 166, "width": 138, "height": 68}, "around all of them"
+    assert beside.close_up([{"x": 370, "y": -5, "width": 9000, "height": 900}], spec) == {"x": 346, "y": 0, "width": 44, "height": 800}
+    assert beside.close_up([{"x": 0, "y": 2000, "width": 30, "height": 10}], spec) is None, "the whole window, then"
+
+
 # --- the engine opens the page it changed ----------------------------------------------------------
 
 class Browser:
@@ -328,11 +337,12 @@ def test_a_page_is_built_again_once_its_files_changed_and_only_then(page, browse
     assert changed.open_page()["ok"] and changed.not_opened("") is None
     repo.write_file("agent_runtime/retries.py", "RETRIES = 0\n")
     repo.write_file("map-ui-prototype/src/a.check.ts", "// a check\n")
-    assert changed.open_page()["ok"] and len(browser.built) == 1 and changed.not_opened("") is None, "no part of the page"
+    assert changed.open_page()["ok"] and changed.not_opened("") is None, "no part of the page"
+    assert browser.built == ["export const a = 2;\n", "export const a = 1;\n"], "each once, with the page as it was"
     repo.write_file(APP, "export const a = 3;\n")
     assert changed.not_opened("") == admin_ask.NOT_OPENED, "what it showed was an earlier version"
     first = browser.asked[-1]["page"]
-    assert changed.open_page()["ok"] and browser.built[1:] == ["export const a = 3;\n"] and not first.exists()
+    assert changed.open_page()["ok"] and browser.built[2:] == ["export const a = 3;\n"] and not first.exists()
     changed.close()
     assert not browser.asked[-1]["page"].exists()
 
@@ -492,6 +502,10 @@ def test_a_person_s_steps_in_a_real_browser(small, agent, tmp_path):
     assert small({"click": "Admin"})["asked"] == ["Really?"], "a dialog is accepted, and told of"
 
 
+def size(got):
+    return struct.unpack(">II", base64.b64decode(got["picture"])[16:24])
+
+
 def test_what_breaks_and_what_is_missing_in_a_real_browser(small, monkeypatch):
     got = small({"click": "Tools"}, {"press": "Escape"})
     assert got["errors"] == [{"error": "TypeError: no map here", "in": "breakTheMap"}] or "breakTheMap" in got["errors"][0]["in"]
@@ -503,6 +517,9 @@ def test_what_breaks_and_what_is_missing_in_a_real_browser(small, monkeypatch):
     assert "called “Size”" in small({"type": "x", "into": "Size"})["steps"][0]
     strip = small(part="[role=tablist]", phone=True)
     assert strip["at"][0]["width"] == 130 and 'tab "Admin"' in strip["shows"] and "textbox" not in strip["shows"]
+    at = strip["at"][0]
+    assert size(strip) == (2 * (at["x"] + 130 + 24), 2 * (at["y"] + at["height"] + 24)), "close to it, at twice the pixels"
+    assert size(small()) == size(small(part=".none")) == (1280, 800), "otherwise the window"
     assert small(part="[role=tab]")["shows"].splitlines() == ['- tab "Chats"', '- tab "Tools"', '- tab "Admin"']
     assert small(part="Colour")["shows"].startswith('- combobox "Colour"')
     assert "called “.none”" in small(part=".none")["no_part"]

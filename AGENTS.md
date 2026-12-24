@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8511 passed** in the first and **169 passed** in the second, **0 failed** (24 Dec 2026, on Linux,
+Baseline is **8528 passed** in the first and **170 passed** in the second, **0 failed** (24 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1939,7 +1939,14 @@ engine (`open_page`, on the agent that `try_change` starts) and by the grade, in
 - `admin_browser_run.py` runs in the browser's container. It may import nothing of ours.
 - A page's fault has a name of its own in a failed grade (`_failed_checks`). A run stops when the same names fail
   twice (stage 346), so one name for all of them ends a run that is getting better.
-- A picture of the page is the run's (`admin_run.keep_picture`), and goes with it.
+- A picture of the page is the run's (`admin_run.keep_picture`), and goes with it. Never add one to the pull request by
+  yourself: the repository is public.
+
+**The admin judges a look by pictures** (stage 408). `open_page` takes the page before and after a change to it, a model that
+sees (`look_at_image.ask`) tells the engine what it notices, and the pictures go with a question (`ask_admin`) and with the report.
+- What that model says is an impression. No check reads it, and its failure stops nothing.
+- A picture that is shown as the change's is of the files as they are now (`ChangedPage.shown`). Keep it so for a new place that
+  shows one.
 
 **A change to the engine is measured, not argued from one run** (stage 351): `python -m gis_harness.admin_seeded
 --trials 3` runs the seeded tasks several times on a scratch server (Lumen's deepseek only) and gives a rate for each.

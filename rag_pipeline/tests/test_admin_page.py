@@ -39,7 +39,7 @@ def test_the_list_says_what_a_change_is_proposed_to(page, grades, monkeypatch): 
     client, _ = page
     at = "/agent/admin/changes"
     assert client.get(at).json["about"] == {"repo": "example/repo", "base": "dev", "scope": "core",
-                                            "page": False, "checks_s": None, "why_not": "", "shared_token": False}
+                                            "page": False, "sees": False, "checks_s": None, "why_not": "", "shared_token": False}
     grades.append({**grade(), "seconds": 64.5})
     a_run(scripted({"write": PLUGIN}))
     assert client.get(at).json["about"]["checks_s"] == 64.5, "how long to wait, from the last time"

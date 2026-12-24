@@ -1,5 +1,5 @@
 """Who the engine can ask before it says it is done: the agent it changed, the page it changed, and the
-admin (architecture stages 348 and 350).
+admin (architecture stages 348, 350 and 408).
 
 **The changed agent.** A grade says a change breaks nothing. Whether it does what the admin asked shows
 only in use, and until this stage that began with the admin's own try, after the run. ``try_change``
@@ -11,7 +11,11 @@ which no model picks is not a feature. Where no change can be tried, the engine 
 
 **The changed page.** ``open_page`` opens the chat page as the files make it, in a browser with that agent
 behind it (``admin_browser``), does what a person would, and says what is on the screen and what broke.
-The engine's model reads text only. The admin gets the picture, beside what the engine was doing.
+Where the change is to the page's own files, it opens the page as it was before as well, for the same steps.
+
+**Its looks.** The engine's model reads text only, so a model that sees pictures (``look_at_image``) looks at
+them for it and says what a person would notice (``Eyes``). The admin gets the pictures: beside what the engine
+was doing, before and after with its report, and with a question about how something should look.
 
 **The admin.** They can speak while the engine works, and what they say comes to it with the next tool
 result (``Admin.hear``). ``ask_admin`` is the other direction: one question, for what only they can
@@ -31,6 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from agent_runtime import admin_browser, admin_frontend, admin_run, admin_try, ask_user, turn_control
+from agent_runtime.plugins.packages import look_at_image
 
 ASK_S = 300                          # one message, from sending it to its answer
 MAX_ASKS = 8                         # in a round of the engine
@@ -41,6 +46,17 @@ ANSWER_CHARS, RESULT_CHARS, ARGS_CHARS, MAX_CALLS = 3000, 600, 300, 12
 MAX_OPENINGS, MAX_STEPS, SHOWN_CHARS = 12, 12, 8000
 STEPS = ("send", "click", "type", "into", "press", "attach", "wait_for")
 MAX_QUESTION, MAX_OPTIONS, MAX_OPTION = 600, 4, 120
+MAX_LOOKS, MAX_PICTURES, LOOKS_CHARS = 12, 4, 2500
+
+#: What the model that sees pictures is asked of the page.
+LOOK = """These are screenshots of a web page for a developer who is changing it and cannot see them. {which}
+What was asked of the developer, by the person who will judge it:
+{asked}
+{steps}In at most 150 words, say what somebody with an eye for design would notice: whether what was asked for shows and
+looks as asked; what overlaps, is cut off, crowded, out of line, hard to read, or out of step with the rest of the
+page. For each, say what it is and where. Say only what you can see. Where nothing is wrong, say that.
+"""
+BOTH = "The first is the page before the change, the second the same page after it. Judge the second."
 
 NOT_TRIED = (
     "Before the run ends: nothing has used the change as it now stands. try_change sends the changed "
@@ -48,7 +64,7 @@ NOT_TRIED = (
     "say in your report how you know that it does what was asked.")
 NOT_OPENED = (
     "Before the run ends: nobody has opened the page as it now stands. open_page shows what is on the screen "
-    "after the steps you give it, and what broke. If that cannot show this change, say in your report how you "
+    "after the steps you give it, and what broke, and its pictures go to the admin with your report. If that cannot show this change, say in your report how you "
     "know that it does what was asked.")
 ADMIN_SAID = (
     "Before the run ends: while you were working, the admin said:\n{said}\n"
@@ -263,14 +279,55 @@ def _note(got: Dict[str, Any], on_map: List[Dict[str, Any]], name: str, data: Di
         got["error"] = str(data.get("error") or "the turn failed")[:600]
 
 
+class Eyes:
+    """What a model that sees pictures says of one (stage 408): of the page as it is opened, and of a picture
+    that was kept or that the admin attached."""
+
+    def __init__(self, repo: Any, job: Any) -> None:
+        self.repo, self.job = repo, job
+        self.looked = 0
+
+    def of_the_page(self, pictures: List[bytes], steps: List[Dict[str, str]]) -> Dict[str, str]:
+        asked = "\n".join([self.job.task, *self.job.messages[-2:]])
+        said = f"To get there, this was done on it: {json.dumps(steps, ensure_ascii=False)}\n" if steps else ""
+        return self._say(LOOK.format(which=BOTH if pictures[1:] else "", asked=_cut(asked, 2000), steps=said), pictures)
+
+    def look_at(self, pictures: List[str], question: str) -> Dict[str, Any]:
+        """Have a model that sees pictures answer a question about one or more of them (you read text only).
+        pictures: names that open_page gave ("4.png"), or images the admin attached ("attached/sketch.png"), at
+        most 4; it sees them in this order. question: what you want to know, as "What differs between the sketch
+        and the page?" or "Is the ring centred on the button?". What it says of sizes in pixels is a guess:
+        open_page measures them."""
+        if self.looked >= MAX_LOOKS:
+            return {"ok": False, "error": f"it looked {MAX_LOOKS} times in this round, which is the limit"}
+        if not pictures or len(pictures) > MAX_PICTURES or not str(question or "").strip():
+            return {"ok": False, "error": f"name 1 to {MAX_PICTURES} pictures and ask a question about them"}
+        files = [admin_run.picture(self.job.id, self.job.owner, name) or self.repo.file(name) for name in pictures]
+        self.looked += 1
+        said = self._say(str(question), [file.read_bytes() for file in files])
+        return {"ok": "looks" in said, **said, **({} if "looks" in said else {"error": said["not_looked_at"]})}
+
+    @staticmethod
+    def _say(question: str, pictures: List[bytes]) -> Dict[str, str]:
+        try:
+            said = look_at_image.ask(question, pictures).strip()
+        except turn_control.TurnCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the engine goes on with what it reads of the page
+            return {"not_looked_at": f"the model that sees pictures did not answer: {exc}"[:400]}
+        return {"looks": _cut(said, LOOKS_CHARS)} if said else {"not_looked_at": "the model that sees pictures said nothing"}
+
+
 class ChangedPage:
     """The chat page that the engine's files make, opened in a browser with the changed agent behind it. It
-    is built when it is first opened, and again once a file it is made from has changed."""
+    is built when it is first opened, and again once a file it is made from has changed. ``eyes`` look at it."""
 
-    def __init__(self, repo: Any, job: Any, agent: ChangedAgent) -> None:
-        self.repo, self.job, self.agent = repo, job, agent
+    def __init__(self, repo: Any, job: Any, agent: ChangedAgent, eyes: Optional[Eyes] = None) -> None:
+        self.repo, self.job, self.agent, self.eyes = repo, job, agent, eyes
         self.opened = 0
         self._seen: Dict[str, bool] = {}         # the pages that were opened, by what each was made from
+        self._base: Optional[Path] = None        # the page as it was before the change, once it is built
+        self._before: Dict[str, Dict[str, Any]] = {}             # and what it showed, by what was done on it
         self._folder: Optional[Path] = None      # the one that is built, and of what
         self._of = ""
 
@@ -279,10 +336,12 @@ class ChangedPage:
         what is on the screen. steps: what to do first, in order, each one of {"send": "a message"} (waits for
         the answer), {"click": "the words on it"}, {"type": "text", "into": "the words on the box"},
         {"press": "Escape"}, {"attach": "a file's path, as in try_change"}, {"wait_for": "words"}. part: read one
-        part of the page only, by its CSS selector or the words on it, with where it is and its size in pixels;
-        of several that a selector fits, the last ones. phone: open it at a phone's width. Each call opens the
-        page anew. Returns the text and controls that show, the page's errors, and what is cut off at an edge.
-        The admin sees a picture of it."""
+        part of the page only, by its CSS selector or the words on it, with where it is and its size in pixels, and
+        have the picture close to it; of several that a selector fits, the last ones. phone: open it at a phone's width. Each call opens the
+        page anew. Returns the text and controls that show, the page's errors, and what is cut off at an edge;
+        and as looks, where a model here can see pictures, what that model notices. picture names the picture that
+        was kept, and before, where your change is to the page itself, the one of the page without it. The admin
+        sees both."""
         steps = list(steps or [])
         for step in steps:
             wrong = [key for key in step if key not in STEPS]
@@ -307,15 +366,38 @@ class ChangedPage:
         self.opened += 1
         trial.used = time.time()
         saved = {"iguide-map-ui": json.dumps({"cfg": _model()})} if _model() else {}
-        seen = admin_browser.look(page, page.parent, agent=trial.socket(), steps=told, part=part, phone=phone, saved=saved)
+        asked = {"steps": told, "part": part, "phone": phone, "saved": saved}
+        before = self._page_before(trial, asked) if self._files() else {}
+        seen = admin_browser.look(page, page.parent, agent=trial.socket(), **asked)
         trial.used = time.time()
         if seen.get("error"):
             return {"ok": False, "error": seen["error"]}
         self._seen[self._of] = True
-        return self._told(steps, seen)
+        out = self._told(steps, seen, before)
+        if out["ok"] and out.get("picture"):
+            view = {"steps": steps, "part": part, "phone": phone}
+            self.job.shown = [*(s for s in self.job.shown if s["view"] != view),
+                              {"of": self._shows(), "view": view, "picture": out["picture"], "before": out.get("before", "")}]
+        return out
 
-    def _told(self, steps: List[Dict[str, str]], seen: Dict[str, Any]) -> Dict[str, Any]:
-        """What the engine is told of a look, and the picture kept for the admin."""
+    def _page_before(self, trial: admin_try.Try, asked: Dict[str, Any]) -> Dict[str, Any]:
+        """The page without the change, after the same steps: its picture, and what could not be done on it.
+        Looked at once for each view of it. What goes wrong here is no word on the change."""
+        view = json.dumps(asked, sort_keys=True)
+        if view not in self._before:
+            try:
+                if self._base is None:
+                    folder = self._new_folder()
+                    self._base = folder
+                    admin_frontend.build_page(admin_frontend.export(self.repo.work, "HEAD", folder / "base"), folder)
+                self._before[view] = admin_browser.look(self._base / "page", self._base, agent=trial.socket(), **asked)
+            except RuntimeError as exc:
+                self._before[view] = {"error": str(exc)}
+            trial.used = time.time()
+        return self._before[view]
+
+    def _told(self, steps: List[Dict[str, str]], seen: Dict[str, Any], before: Dict[str, Any]) -> Dict[str, Any]:
+        """What the engine is told of a look, and the pictures kept for the admin."""
         said = next((said for said in seen["steps"] if said), "") or seen.get("no_part", "")
         out: Dict[str, Any] = {"ok": not seen["errors"] and not said}
         if seen["errors"]:
@@ -333,8 +415,26 @@ class ChangedPage:
                 out[name] = seen[given][:8] if isinstance(seen[given], list) else seen[given]
         out["seconds"] = seen["seconds"]
         if seen.get("picture"):
-            out["picture"] = admin_run.keep_picture(self.job, base64.b64decode(seen["picture"]))
+            pictures = [base64.b64decode(one["picture"]) for one in (before, seen) if one.get("picture")]
+            if self.eyes is not None:
+                out.update(self.eyes.of_the_page(pictures, steps))
+            if pictures[1:]:
+                out["before"] = before.get("kept") or admin_run.keep_picture(self.job, pictures[0])
+                before["kept"] = out["before"]
+                missing = next((said for said in before["steps"] if said), "") or before.get("no_part")
+                if missing:
+                    out["not_there_before"] = missing
+            out["picture"] = admin_run.keep_picture(self.job, pictures[-1])
         return out
+
+    def shown(self) -> List[Dict[str, Any]]:
+        """The pictures of the change as it now stands, the last of each view: they go with the report."""
+        now = self._shows()
+        return [{"picture": s["picture"], "before": s["before"], **s["view"]} for s in self.job.shown if s["of"] == now][-MAX_PICTURES:]
+
+    def _shows(self) -> str:
+        """What a picture of the page depends on: the page's files, and the agent's behind it."""
+        return self.repo.fingerprint([*self._files(), *self.repo.running_changes()])
 
     def not_opened(self, _answer: str) -> Optional[str]:
         """The engine's end-of-run check: it changed the page, and nobody has opened what it is now."""
@@ -343,9 +443,20 @@ class ChangedPage:
         return NOT_OPENED
 
     def close(self) -> None:
+        self._clear()
+        if self._base is not None:
+            shutil.rmtree(self._base, ignore_errors=True)
+            self._base = None
+
+    def _clear(self) -> None:
         if self._folder is not None:
             shutil.rmtree(self._folder, ignore_errors=True)
             self._folder, self._of = None, ""
+
+    def _new_folder(self) -> Path:
+        folder = Path(tempfile.mkdtemp(prefix="admin-engine-page-", dir=str(self.repo.work_root)))
+        os.chmod(folder, 0o755)                  # a container reads the page as another user
+        return folder
 
     def _files(self) -> List[Dict[str, str]]:
         return [row for row in self.repo.working_changes() if admin_frontend.builds(row["path"])]
@@ -356,13 +467,12 @@ class ChangedPage:
     def _built(self) -> Path:
         now = self._made_from()
         if self._folder is None or self._of != now:
-            self.close()
-            self._folder = Path(tempfile.mkdtemp(prefix="admin-engine-page-", dir=str(self.repo.work_root)))
-            os.chmod(self._folder, 0o755)        # a container reads the page as another user
+            self._clear()
+            self._folder = self._new_folder()
             try:
                 admin_frontend.build_page(self.repo.work / admin_frontend.FRONTEND, self._folder)
             except BaseException:
-                self.close()
+                self._clear()
                 raise
             self._of = now
         return self._folder / "page"
@@ -370,10 +480,10 @@ class ChangedPage:
 
 class Admin:
     """The admin of the run, as the engine hears and asks them. ``listen`` answers with what they have
-    said since it was last called (``admin_run.listener``)."""
+    said since it was last called (``admin_run.listener``). ``job``: the run whose pictures they can be shown."""
 
-    def __init__(self, listen: Callable[[], str]) -> None:
-        self._listen = listen
+    def __init__(self, listen: Callable[[], str], job: Any = None) -> None:
+        self._listen, self._job = listen, job
         self._said: List[str] = []
 
     def hear(self) -> str:
@@ -390,22 +500,30 @@ class Admin:
         self.hear()
         return ADMIN_SAID.format(said="\n".join(f"- {s}" for s in self._said)) if self._said else None
 
-    def ask_admin(self, question: str, options: Optional[List[str]] = None, notes: str = "") -> Dict[str, Any]:
+    def ask_admin(self, question: str, options: Optional[List[str]] = None, notes: str = "",
+                  pictures: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
         """Put one question to the admin, for something the change depends on that only they can settle.
         This ends the round: your files stay as they are, and the admin's answer starts the next round.
         options: 2 to 4 short answers to choose from, when the choices are known; the admin can also
         answer in their own words. notes: what you found out and where you stand. The next round begins
-        with these notes and nothing else of this one. Not for what the repository, the task or a usual
-        default already settles."""
+        with these notes and nothing else of this one. pictures: up to 4 that open_page kept, to look at while
+        they decide, each as {"picture": "4.png", "shows": "the balance as a ring"}. Not for what the
+        repository, the task or a usual default already settles."""
         text = " ".join(str(question or "").split())
         if not text or len(text) > MAX_QUESTION:
             return {"ok": False, "error": f"question is one question of at most {MAX_QUESTION} characters"}
+        shown = [{"picture": str(p.get("picture") or ""), "shows": " ".join(str(p.get("shows") or "").split())[:MAX_OPTION]}
+                 for p in pictures or []]
+        gone = [p["picture"] for p in shown if self._job is None or not admin_run.picture(self._job.id, self._job.owner, p["picture"])]
+        if gone or len(shown) > MAX_PICTURES:
+            return {"ok": False, "error": f"no picture {', '.join(map(repr, gone))} was kept in this run: name them as open_page did"
+                    if gone else f"at most {MAX_PICTURES} pictures"}
         labels = list(dict.fromkeys(" ".join(str(o or "").split())[:MAX_OPTION] for o in options or []))
         asked = {"question": text, "options": [{"label": o} for o in labels if o][:MAX_OPTIONS],
-                 "notes": str(notes or "").strip()}
+                 "notes": str(notes or "").strip(), **({"pictures": shown} if shown else {})}
         if not ask_user.set_pending(asked):
             return {"ok": False, "error": "a question is already waiting for the admin"}
         return {"ok": True, "asked": text, "note": "This round ends here. The admin's answer starts the next one."}
 
 
-__all__ = ["Admin", "ChangedAgent", "ChangedPage"]
+__all__ = ["Admin", "ChangedAgent", "ChangedPage", "Eyes"]

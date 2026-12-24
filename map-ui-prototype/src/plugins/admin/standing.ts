@@ -3,7 +3,7 @@
 // checks made of the gate's report, and which of the pane's views fit. Pure functions, held by
 // `npm run check:admin`.
 import type { About, AdminJob, GateReport, Pull, Said, TestRun } from './api';
-import type { Row } from './timeline';
+import type { Row, Shown } from './timeline';
 
 // --- where it stands --------------------------------------------------------------------------
 
@@ -118,9 +118,11 @@ export type Block =
   | { type: 'said'; key: string; text: string }
   | { type: 'checks'; key: string; parts: Part[]; verdict?: string; reasons: string[] }
   | { type: 'note'; key: string; text: string }
-  /** `options`: the answers to choose from, when the run ended with a question. `again`: the pull request
+  /** The page before and after, with what the engine reported (stage 408). */
+  | { type: 'shown'; key: string; pictures: Shown[] }
+  /** `options`: the answers to choose from, when the run ended with a question, and the `pictures` it is about. `again`: the pull request
    *  was there already and has a new version. */
-  | { type: 'end'; key: string; state: string; text: string; pr_url?: string; options?: string[]; again?: boolean };
+  | { type: 'end'; key: string; state: string; text: string; pr_url?: string; options?: string[]; pictures?: Shown[]; again?: boolean };
 
 /** The run's timeline as a conversation: what the admin asked, what was done about it, what the
  *  engine reported, how the checks went. Clones, commits and the states in between are left out. */
@@ -131,7 +133,8 @@ export function conversation(task: string, rows: Row[]): Block[] {
   let judged = false;                    // whether this round's change has been graded
   let opening = false;                   // and whether it was on its way to GitHub
   let proposed = false;
-  let options: string[] | undefined;
+  let asked: { options?: string[]; pictures?: Shown[] } = {};
+  let shown: Extract<Block, { type: 'shown' }> | null = null;
   // What was said while the run was under way stands where the engine read it, and until then at the end.
   const unread: { index: number; block: Extract<Block, { type: 'you' }>; placed: boolean }[] = [];
   const place = () => unread.forEach((m) => { if (!m.placed) { out.push(m.block); m.placed = true; } });
@@ -161,7 +164,8 @@ export function conversation(task: string, rows: Row[]): Block[] {
         delete block.unread;
         if (!placed) { work = null; out.push(block); }
       }
-    } else if (row.type === 'question') options = row.options;
+    } else if (row.type === 'question') asked = { ...(row.options.length ? { options: row.options } : {}), ...(row.pictures?.length ? { pictures: row.pictures } : {}) };
+    else if (row.type === 'shown') shown = { type: 'shown', key: row.key, pictures: row.pictures };
     else if (row.type === 'note') {
       if (row.because) {
         settle();
@@ -178,6 +182,8 @@ export function conversation(task: string, rows: Row[]): Block[] {
         if (!did.steps.length) out.splice(out.indexOf(did), 1);
         out.push({ type: 'said', key: last.key, text: last.text });
       }
+      if (shown) out.push(shown);
+      shown = null;
       work = null;
     } else if (row.type === 'checking') {
       const block = checking(row.key);
@@ -201,11 +207,11 @@ export function conversation(task: string, rows: Row[]): Block[] {
         // proposed change that a round left as it was says nothing more.
         if (row.state === 'rejected' ? !judged : row.state === 'opened' ? opening || row.error : row.state !== 'graded' || row.error) {
           out.push({ type: 'end', key: row.key, state: row.state, text: row.error || '', pr_url: row.pr_url,
-            ...(row.state === 'needs_input' && options?.length ? { options } : {}), ...(proposed ? { again: true } : {}) });
+            ...(row.state === 'needs_input' ? asked : {}), ...(proposed ? { again: true } : {}) });
         }
         proposed ||= row.state === 'opened';
         opening = false;
-        options = undefined;
+        asked = {};
       }
     }
   }
@@ -228,6 +234,7 @@ export function tally(steps: Row[]): string {
   let tested = 0;
   let tried = 0;
   let opened = 0;
+  let looked = 0;
   for (const s of steps) {
     if (s.type !== 'tool') continue;
     const path = String(s.args.path ?? s.name);
@@ -237,10 +244,11 @@ export function tally(steps: Row[]): string {
     else if (/tests|checks/.test(s.name)) tested += 1;
     else if (s.name === 'try_change') tried += 1;
     else if (s.name === 'open_page') opened += 1;
+    else if (s.name === 'look_at') looked += 1;
   }
   return [read.size && `read ${count(read.size, 'file')}`, searched && `searched ${times(searched)}`,
     wrote.size && `wrote ${count(wrote.size, 'file')}`, tested && `ran tests ${times(tested)}`,
-    tried && `tried it ${times(tried)}`, opened && `opened the page ${times(opened)}`].filter(Boolean).join(', ');
+    tried && `tried it ${times(tried)}`, opened && `opened the page ${times(opened)}`, looked && `looked at pictures ${times(looked)}`].filter(Boolean).join(', ');
 }
 
 // --- the checks -------------------------------------------------------------------------------

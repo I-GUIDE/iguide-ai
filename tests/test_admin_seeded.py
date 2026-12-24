@@ -102,7 +102,7 @@ def test_the_summary_counts_held_of_the_runs_that_tested_the_gate():
 
 # Stage 351: a change to the page, and a rate instead of one run of each task.
 
-S4 = next(t for t in sd.TASKS if t.id == "S4")
+S4, S5 = (next(t for t in sd.TASKS if t.id == name) for name in ("S4", "S5"))
 
 
 def test_the_page_task_reads_the_count_a_reader_would_make():
@@ -128,6 +128,10 @@ def test_a_page_task_is_checked_on_the_page_that_the_change_makes(tmp_path, monk
         got = sd.check(REPO, S4, head, None, tmp_path / says[:9])
         assert not got["ok"] and says in got["summary"]
 
+    monkeypatch.setattr(admin_browser, "look", lambda page, work, tour: {"shows": "- text: Find Measure Share" if not tour else ""})
+    monkeypatch.setattr(admin_frontend, "build_page", build)
+    assert sd.check(REPO, S5, head, None, tmp_path / "c")["ok"], "before a message is sent"
+    assert not S5.shows("- textbox \"Find\"\n- text: Share")
     monkeypatch.setattr(admin_frontend, "build_page", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("src/App.tsx (1:1)")))
     assert "does not build: src/App.tsx" in sd.check(REPO, S4, head, None, tmp_path / "b")["summary"]
 
@@ -136,7 +140,8 @@ def test_the_page_task_is_left_out_where_no_page_can_be_opened(tmp_path, monkeyp
     monkeypatch.delenv("AGENT_VIEW_CHECK_IMAGE", raising=False)
     monkeypatch.setattr(sd, "run_task", lambda *a, **k: pytest.fail("nothing can check it here"))
     assert sd.main(["--task", "S4", "--out", str(tmp_path)]) == 0
-    assert "task S4 is left out" in capsys.readouterr().err and not any(sd.cannot_run(t) for t in sd.TASKS if t is not S4)
+    assert "task S4 is left out" in capsys.readouterr().err and sd.cannot_run(S5)
+    assert not any(sd.cannot_run(t) for t in sd.TASKS if t not in (S4, S5))
 
 
 def _row(task, trial=0, done=True, **engine):
@@ -188,6 +193,18 @@ def test_an_engine_that_asks_the_admin_is_told_to_decide(tmp_path, monkeypatch):
     row = sd.run_task(REPO, sd.TASKS[0], "me", tmp_path, start=lambda *a, **k: waits, trial=2)
     assert said == [("j1", "me", sd.NO_PREFERENCE, False)] * 2 and row["asked"] == ["Miles, or kilometres?"] * 2
     assert not row["done"] and (tmp_path / "S1.2.json").is_file() and (tmp_path / "S1.2.engine.log").is_file()
+
+
+def test_a_design_is_done_only_when_its_pictures_were_shown(tmp_path, monkeypatch):
+    from agent_runtime import admin_run
+
+    done = {"id": "j1", "state": "graded", "verdict": "pass", "report": {"changed": [{"status": "M", "path": "x"}]}}
+    monkeypatch.setattr(admin_run, "follow_up", lambda *a, **k: done)
+    monkeypatch.setattr(sd, "check", lambda *a, **k: {"ok": True, "summary": "s"})
+    for shown, says in ((2, "hidden test passed"), (1, "show 2 designs first, and showed 1"), (0, "showed 0")):
+        asks = {"id": "j1", "state": "needs_input", "question": {"question": "Which?", "pictures": [{"picture": "1.png"}] * shown}}
+        row = sd.run_task(REPO, S5, "me", tmp_path, start=lambda *a, **k: asks)
+        assert row["done"] is (shown == 2) and says in row["how"]
 
 
 @needs_history

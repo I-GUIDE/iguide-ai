@@ -220,7 +220,20 @@ PAGE_PROMPT = """
 open_page opens the chat page as your files make it, in a browser with that agent behind it, does what you
 tell it to as a person would, and reads you what is then on the screen: a change to the page, a panel that a
 plugin declares, a result on the map. A page that throws, a control that nobody can reach and a text that is
-cut off show there and in no check.
+cut off show there and in no check. Its pictures go to the admin with your report, before and after where the
+change is to the page itself.
+
+Where the task is about how something looks, work as a designer does: read the styles that are there and use
+them (its colours, sizes and spacing in src/styles.css), change it, open the page, and change it again until it is
+what was asked, at a phone's width too. Where the task leaves the look open, or the admin wants to see it first,
+finish one or two ways of doing it, and show their pictures with ask_admin before you go on. The notes then say how
+each is made, because the files hold only the last one.
+"""
+#: And where a model that sees pictures is there to look at them.
+EYES_PROMPT = """
+You read text and cannot see a picture. open_page's looks and look_at are what a model that can see says of one,
+an image that the admin attached included. Take it as a second person's impression: act on what it names, check a
+size or a place with open_page's part, and leave what is only taste to the admin.
 """
 
 FRONTEND_REFUSED = "- The frontend (map-ui-prototype/) cannot be graded yet, so it is refused."
@@ -1165,6 +1178,7 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
     if llm is None:
         llm = engine_llm()
     from agent_runtime import admin_ask, admin_browser, admin_frontend, admin_run, admin_try, runaway_reply
+    from agent_runtime.plugins.packages import look_at_image
 
     emit = admin_run.emitter()          # read here, in the run's thread
     if runaway_reply.enabled():
@@ -1174,17 +1188,19 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
     scope, job = admin_run.current_scope(), admin_run.current_job()
     repo = RepoTools(work, runner=runner, work_root=admin_run.work_folder(), scope=scope,
                      attached=admin_files.folder(job.id) if job is not None else None)
-    admin = admin_ask.Admin(admin_run.listener())
+    admin = admin_ask.Admin(admin_run.listener(), job)
     # Where no change can be tried, the engine has no such tool and is not told of one.
     changed = admin_ask.ChangedAgent(repo, job) if job is not None and not admin_try.no_place() else None
-    page = admin_ask.ChangedPage(repo, job, changed) if changed and admin_frontend.enabled() \
+    eyes = admin_ask.Eyes(repo, job) if job is not None and not look_at_image.why_not() else None
+    page = admin_ask.ChangedPage(repo, job, changed, eyes) if changed and admin_frontend.enabled() \
         and not admin_browser.why_not() else None
-    theirs = (admin.ask_admin, *((changed.try_change,) if changed else ()), *((page.open_page,) if page else ()))
+    theirs = (admin.ask_admin, *((changed.try_change,) if changed else ()), *((page.open_page,) if page else ()),
+              *((eyes.look_at,) if eyes else ()))
     session = code_loop.open_session(
         llm=llm, tools=repo.tools(theirs, admin.hear),
         prepare=lambda found, **_: list(found),
         system_prompt_override=(core_system_prompt() if scope == "core" else SYSTEM_PROMPT) + ADMIN_PROMPT
-        + (TRY_PROMPT if changed else "") + (PAGE_PROMPT if page else ""),
+        + (TRY_PROMPT if changed else "") + (PAGE_PROMPT if page else "") + (EYES_PROMPT if eyes else ""),
         thread_key=None, task=prompt,
         agent_name="admin_engine", step_limit=max_steps(),
         # Asked about a failed model request (stage 217): a provider's passing upstream error
@@ -1240,7 +1256,8 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         out["ended"], out["error"] = "provider", f"the model's provider failed: {broke}"
     elif question:
         out["ended"], out["error"], out["question"] = "needs_input", question["question"], question
-        emit("question", question=question["question"], options=[o["label"] for o in question["options"]])
+        emit("question", question=question["question"], options=[o["label"] for o in question["options"]],
+             **({"pictures": question["pictures"]} if question.get("pictures") else {}))
     elif not repo.written:
         out["error"] = "the engine wrote nothing"
         if answer and out.get("ended") != "step_limit":
@@ -1257,6 +1274,8 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
             out["ok"] = False
             out["error"] = (f"the engine used all {limit} of its model calls before it finished, and "
                             "the gate would refuse the change as it stands: " + "; ".join(reasons))
+    if answer and not question and page and page.shown():
+        emit("shown", pictures=page.shown())
     emit("engine", ok=out["ok"], steps=session.steps, package=repo.package, written=list(repo.written),
          **({"error": out["error"]} if out.get("error") else {}),
          **({"ended": out["ended"]} if out.get("ended") else {}))

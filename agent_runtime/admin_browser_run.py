@@ -25,6 +25,7 @@ from pathlib import Path
 BOXES = ("textbox", "searchbox", "combobox")
 CONTROLS = ("button", "tab", "link", "menuitem", "switch", "checkbox", "radio", "option", *BOXES, "slider")
 FIND_MS, SETTLE_MS = 3000, 500
+MARGIN = 24                                      # what a picture of one part shows around it
 
 #: What the page is given to draw where no agent is: a tool's call, a layer of the map and its file, an
 #: answer with what markdown has, sources. The events are shaped as in a turn recorded on 22 December 2026.
@@ -268,6 +269,13 @@ CUT_OFF = """() => {
 }"""
 
 
+def close_up(boxes, spec):
+    """The window's area with ``boxes`` in it and a little around them, or None when none of it is in the window."""
+    left, top = (max(0, min(b[side] for b in boxes) - MARGIN) for side in ("x", "y"))
+    right, bottom = (min(spec[size], max(b[side] + b[size] for b in boxes) + MARGIN) for side, size in (("x", "width"), ("y", "height")))
+    return {"x": left, "y": top, "width": right - left, "height": bottom - top} if right > left and bottom > top else None
+
+
 def names(stack):
     """The page's own functions in ``stack``: a library's were shortened, to ``Tb$1`` and the like."""
     found = re.findall(r"^\s*at (?:async )?(?:new )?([\w$.]+) \(", stack or "", re.M)
@@ -283,7 +291,8 @@ def main(spec):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage",
                                            "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-        page = browser.new_page(viewport={"width": spec["width"], "height": spec["height"]})
+        # A picture of one part has twice the pixels: what it is asked for is small.
+        page = browser.new_page(viewport={"width": spec["width"], "height": spec["height"]}, device_scale_factor=2 if spec["part"] else 1)
         page.set_default_timeout(FIND_MS * 2)
 
         def words(text):
@@ -343,7 +352,9 @@ def main(spec):
             out["no_part"] = str(exc)
         out["cut_off"] = page.evaluate(CUT_OFF)
         if out.get("shows") != "":                       # a picture of nothing says nothing
-            out["picture"] = base64.b64encode(page.screenshot(type="png")).decode("ascii")
+            boxes = [box for box in out.get("at", []) if box]
+            part = close_up(boxes, spec) if boxes else None
+            out["picture"] = base64.b64encode(page.screenshot(type="png", **({"clip": part} if part else {"scale": "css"}))).decode("ascii")
         browser.close()
     # An error that nothing caught is also printed, by the library that the page is written with.
     out["printed"] = [said for said in out["printed"] if not any(e["error"] in said for e in out["errors"])]

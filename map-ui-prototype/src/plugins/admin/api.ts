@@ -64,8 +64,8 @@ export function told(said: Record<string, string>, files: File[] = []): RequestI
 }
 
 /** Where a change is proposed to here, what it may touch at most (stage 355: one plugin, or the agent's own
- *  code too, and this page where `page`), and why none can be made (empty when one can). */
-export interface About { repo: string; base: string; scope: 'plugin' | 'core'; page: boolean; checks_s?: number | null; why_not: string; shared_token?: boolean }
+ *  code too, and this page where `page`), whether a model `sees` pictures, and why none can be made (empty when one can). */
+export interface About { repo: string; base: string; scope: 'plugin' | 'core'; page: boolean; sees?: boolean; checks_s?: number | null; why_not: string; shared_token?: boolean }
 export const listJobs = (cfg: AgentConfig): Promise<{ jobs: AdminJob[]; about?: About }> => call(cfg, '/agent/admin/changes');
 export const getJob = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`);
