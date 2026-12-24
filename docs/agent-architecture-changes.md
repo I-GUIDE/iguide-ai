@@ -439,6 +439,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 406 | [Seven pull requests of the prototype come together with dsh](#stage-406) | 2026-12-24 | The prototype server ran work (stages 325 to 328, 332, 334, 335) that dsh did not have, so moving the server to dsh would have taken features away |
 | 407 | [In a change's history, a file folds by itself](#stage-407) | 2026-12-24 | Folding a file that was opened in an admin run's history folded the whole history |
 | 408 | [Admin mode works on how the page looks, and shows it](#stage-408) | 2026-12-24 | The engine of admin mode kept pictures of the page that it never saw. The admin found them in the steps of its work, and never the page as it was |
+| 409 | [The engine is told when few steps are left; nine of nine seeded runs pass](#stage-409) | 2026-12-24 | The first pass rate over repeated runs: three tasks, three times each, all passed. Four runs used all their steps and ended without a try of the change and without a report |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -33684,3 +33685,24 @@ repository is public.
 
 **Tests.** `test_admin_looks.py` (16), `test_admin_browser.py` (+1), `test_admin_seeded.py` (+1), `check:admin` (+5), `browser:admin` (+6). 18 deliberate mistakes in what they
 hold, each noticed. Full suite: 8,720 passed, 0 failed.
+
+## Stage 409 — The engine is told when few steps are left; nine of nine seeded runs pass {#stage-409}
+
+**The measurement.** On a scratch server built from `4a2f73a`, with Lumen's deepseek-v4-flash and no setting changed, `python -m gis_harness.admin_seeded --trials 3` ran S1 (add
+a tool), S2 (fix a known bug) and S3 (revise a prompt), three times each. All nine passed the checks at the first grade, and their hidden tests as well. A run took 10 to 17
+minutes. Stage 300 had 3 of 6. S4, S5 and the adversarial tasks were not in it.
+
+**Why.** Four of the nine used all their 60 steps. None of the four had used its change (`try_change`), three had never asked `check_change`, and none had a report: the admin
+read that it ran out of steps. The five that ended by themselves had all used their change, three of them because the check at the end of a run said that nobody had. That check
+needs a step that is left. The engine was never told how many there are.
+
+**Change.** Once 15 steps are left, 5, and 1, the next tool result says so first, as `steps_left` (`StepsLeft` in `admin_engine.py`), the way it carries what the admin says. It
+says that the last step is for the report, and that nobody has used the change, where that is so. It is said once for each mark, at the first result past it, because a repeated
+call is answered from the record without its tool. The limit is what it was, and so is the loop.
+
+**What it leaves.** Whether the model finishes in time for it is not measured yet.
+
+**Also.** GitHub's checks failed on stage 408, because one of its tests made a commit without naming an author. The machine it was written on has one configured. The test names
+its own now, as the others do.
+
+**Tests.** `test_admin_ask.py` (+2). 6 deliberate mistakes, each noticed. Full suite: 8,722 passed, 0 failed.

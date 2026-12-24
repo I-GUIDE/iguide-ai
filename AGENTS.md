@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8528 passed** in the first and **170 passed** in the second, **0 failed** (24 Dec 2026, on Linux,
+Baseline is **8530 passed** in the first and **170 passed** in the second, **0 failed** (24 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every

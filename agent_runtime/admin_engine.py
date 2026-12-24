@@ -1008,9 +1008,9 @@ class RepoTools:
         return result
 
     def tools(self, more: Sequence[Callable[..., Dict[str, Any]]] = (),
-              hear: Callable[[], str] = lambda: "") -> List[Any]:
-        """The engine's tools, and ``more`` beside them. What the admin said while one ran (``hear``) comes
-        first in its result: a long result is cut in its middle."""
+              hear: Callable[[], str] = lambda: "", left: Callable[[], str] = lambda: "") -> List[Any]:
+        """The engine's tools, and ``more`` beside them. What the admin said while one ran (``hear``) and that
+        few steps are left (``left``) come first in its result: a long result is cut in its middle."""
         from langchain_core.tools import StructuredTool
 
         from agent_runtime.tool_args import accept_null_defaults
@@ -1021,8 +1021,8 @@ class RepoTools:
                     result = fn(*args, **kwargs)
                 except Exception as exc:  # noqa: BLE001 - a refusal is the tool's answer
                     result = {"ok": False, "error": str(exc) or type(exc).__name__}
-                said = hear()
-                return json.dumps({"admin_message": said, **result} if said else result, ensure_ascii=False, default=str)
+                first = {key: text for key, text in (("admin_message", hear()), ("steps_left", left())) if text}
+                return json.dumps({**first, **result}, ensure_ascii=False, default=str)
             call.__name__ = fn.__name__
             call.__doc__ = fn.__doc__
             call.__annotations__ = {**fn.__annotations__, "return": "str"}
@@ -1051,6 +1051,32 @@ def max_steps() -> int:
         return max(5, int(os.getenv(STEPS_ENV) or DEFAULT_STEPS))
     except ValueError:
         return DEFAULT_STEPS
+
+
+#: With how many steps left the engine is told so: time to use the change and mend it, to finish, to report.
+STEPS_TOLD = (15, 5, 1)
+
+
+class StepsLeft:
+    """Tells the engine that its round is about to end (stage 409). Four of nine runs used all their steps:
+    none of them had used its change, and none had a report for the admin."""
+
+    def __init__(self, limit: int, unused: Callable[[], bool]) -> None:
+        self.limit, self._unused, self._told = limit, unused, set()
+        self.session: Any = None
+
+    def __call__(self) -> str:
+        left = self.limit - (self.session.steps - self.session.recoveries)
+        # The first result past each mark: a repeated call is answered without its tool, and says nothing here.
+        due = {mark for mark in STEPS_TOLD if left <= mark and 2 * mark <= self.limit} - self._told
+        if left < 1 or not due:
+            return ""
+        self._told |= due
+        if left == 1:
+            return "The next step is the last of this round. It is the one for your report to the admin."
+        return (f"{left} of the {self.limit} steps of this round are left, and your report takes the last one. When they "
+                "are used up, the change is checked as it then is, and the admin gets no report."
+                + (" Nobody has used the change as it now stands." if self._unused() else ""))
 
 
 def _transcript(messages: List[Any], answer: str) -> str:
@@ -1196,13 +1222,15 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         and not admin_browser.why_not() else None
     theirs = (admin.ask_admin, *((changed.try_change,) if changed else ()), *((page.open_page,) if page else ()),
               *((eyes.look_at,) if eyes else ()))
-    session = code_loop.open_session(
-        llm=llm, tools=repo.tools(theirs, admin.hear),
+    left = StepsLeft(max_steps(), lambda: any(check("") for check in (
+        *((changed.not_tried,) if changed else ()), *((page.not_opened,) if page else ()))))
+    left.session = session = code_loop.open_session(
+        llm=llm, tools=repo.tools(theirs, admin.hear, left),
         prepare=lambda found, **_: list(found),
         system_prompt_override=(core_system_prompt() if scope == "core" else SYSTEM_PROMPT) + ADMIN_PROMPT
         + (TRY_PROMPT if changed else "") + (PAGE_PROMPT if page else "") + (EYES_PROMPT if eyes else ""),
         thread_key=None, task=prompt,
-        agent_name="admin_engine", step_limit=max_steps(),
+        agent_name="admin_engine", step_limit=left.limit,
         # Asked about a failed model request (stage 217): a provider's passing upstream error
         # ended the whole run after 688 s. Never asked for step context.
         request_errors=_request_error_turn())

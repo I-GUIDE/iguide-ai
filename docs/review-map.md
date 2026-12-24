@@ -1,6 +1,6 @@
 # Reviewing the development branch
 
-The branch `dsh` is to be merged into `dev` for release 1.0. It holds 498 commits and changes 837 files, so it
+The branch `dsh` is to be merged into `dev` for release 1.0. It holds 499 commits and changes 837 files, so it
 is reviewed by risk (decided on 22 December 2026): first the code that was there before and has changed, then the new
 code that holds keys, runs code or reaches outside, then admin mode, then everything else.
 
@@ -23,19 +23,19 @@ one section.
 |  | [2.4 A network for code (off in every release)](#24-a-network-for-code-off-in-every-release) | 13 | +2,205 |
 |  | [2.5 The user's JupyterHub](#25-the-users-jupyterhub) | 17 | +4,514 |
 |  | [2.6 The tests of Part 2](#26-the-tests-of-part-2) | 56 | +15,023 |
-| **3.** New: admin mode | [3.1 The server's side](#31-the-servers-side) | 18 | +9,050 |
+| **3.** New: admin mode | [3.1 The server's side](#31-the-servers-side) | 18 | +9,078 |
 |  | [3.2 The page](#32-the-page) | 22 | +3,026 |
-|  | [3.3 Its tests and measurements](#33-its-tests-and-measurements) | 23 | +9,231 |
+|  | [3.3 Its tests and measurements](#33-its-tests-and-measurements) | 23 | +9,261 |
 | **4.** New: everything else | [4.1 Plugins](#41-plugins) | 34 | +8,428 |
 |  | [4.2 The loop and what a conversation keeps](#42-the-loop-and-what-a-conversation-keeps) | 12 | +4,934 |
 |  | [4.3 What people make and share](#43-what-people-make-and-share) | 46 | +6,193 −18 |
 |  | [4.4 The page's new files](#44-the-pages-new-files) | 114 | +18,257 |
 |  | [4.5 Measurements and a comparison](#45-measurements-and-a-comparison) | 42 | +5,389 −36 |
 |  | [4.6 The other new tests](#46-the-other-new-tests) | 143 | +25,370 |
-|  | [4.7 Documents](#47-documents) | 21 | +26,667 −475 |
+|  | [4.7 Documents](#47-documents) | 21 | +26,689 −475 |
 |  | [4.8 Large jobs](#48-large-jobs) | 4 | +655 |
 
-Lines are counted at `6ceb508` (23 December 2026) against `dev` at `26f5b67`, which has not moved since the branch
+Lines are counted at `de15ccd` (23 December 2026) against `dev` at `26f5b67`, which has not moved since the branch
 began. This file is not counted.
 
 ## Before you start
@@ -640,7 +640,7 @@ what the change can touch.
 
 ### 3.1 The server's side
 
-18 files, 9,050 lines added.
+18 files, 9,078 lines added.
 
 Start with the gate. Everything else may fail; the gate may not pass what it should not.
 
@@ -655,7 +655,7 @@ Paths are in `agent_runtime/`, except those that start with `deploy/` or `api/`.
 |---|---|---|
 | `admin_gate.py` | +2,201 | **The grade.** Which files a change may touch (`PROTECTED`, `HELD`), the tests of the version before the change, and what a new plugin's code may reach (133, 189, 213, 319) |
 | `admin_run.py` | +1,412 | A run from the request to the pull request, and how it goes on after a restart (168, 346) |
-| `admin_engine.py` | +1,285 | The agent that writes the change, and its tools (173) |
+| `admin_engine.py` | +1,313 | The agent that writes the change, and its tools (173) |
 | `admin_containers.py` | +340 | The containers that grade and try a change (353) |
 | `admin_try.py`, `admin_try_boot.py`, `admin_page_build.mjs` | +688 | The changed agent, started so that the admin can use it (345, 349) |
 | `admin_door.py` | +249 | The one way out that a tried change has. It holds the keys, and the change does not (345) |
@@ -716,7 +716,7 @@ Paths are in `map-ui-prototype/src/`.
 
 ### 3.3 Its tests and measurements
 
-23 files, 9,231 lines added.
+23 files, 9,261 lines added.
 
 ```bash
 git diff -M origin/dev...origin/dsh --diff-filter=A -- 'rag_pipeline/tests/test_admin_*' \
@@ -728,7 +728,7 @@ Paths are in `rag_pipeline/tests/`, except those that start with `gis_harness/` 
 
 | File | Lines | What it is |
 |---|---|---|
-| `test_admin_*.py` (17 files), `test_github_link.py`, `test_runaway_reply.py` | +7,749 | One file for each part, named after it |
+| `test_admin_*.py` (17 files), `test_github_link.py`, `test_runaway_reply.py` | +7,779 | One file for each part, named after it |
 | `gis_harness/admin_*.py` (2 files), `tests/test_admin_*.py` (2 files) | +1,482 | Measures how often a run succeeds: designed tasks, and past stages done again (215, 216, 351) |
 
 ## Part 4. New: everything else
@@ -937,7 +937,7 @@ Paths are in `rag_pipeline/tests/`, except those that start with `tests/`.
 
 ### 4.7 Documents
 
-21 files, 26,667 lines added, 475 removed.
+21 files, 26,689 lines added, 475 removed.
 
 ```bash
 git diff -M origin/dev...origin/dsh -- docs AGENTS.md README.md rag_pipeline/tests/README.md
@@ -946,7 +946,7 @@ git diff -M origin/dev...origin/dsh -- docs AGENTS.md README.md rag_pipeline/tes
 | File | Lines | What it is |
 |---|---|---|
 | `AGENTS.md` | +1,188 −125 | The rules that hold now. Read it before the code |
-| `docs/agent-architecture-changes.md` | +21,568 −7 | Each stage: why, what was measured, what was not done. To look things up in |
+| `docs/agent-architecture-changes.md` | +21,590 −7 | Each stage: why, what was measured, what was not done. To look things up in |
 | `docs/DEPLOYMENT.md` | +304 −1 | How to deploy, with the gateway, the hub and the GitHub App |
 | `docs/plugin-system-plan.md` | +2,037 | The plan that the plugins, create mode and admin mode were built from |
 | `docs/persistent-state.md` | +106 −16 | What is stored where, and what deletes it |

@@ -10,6 +10,7 @@ next round, and that what the admin says while the run works is heard wherever t
 from __future__ import annotations
 
 import json
+import types
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -275,6 +276,35 @@ def test_what_the_admin_says_comes_with_the_next_result(source):  # noqa: F811
     assert "- Call it twice\n- And say so in its text\n" in told, "a long run no longer sends its first results"
     order = [(e["kind"], e.get("index") or e.get("messages")) for e in ar.events(job["id"]) if e["kind"] in ("user", "heard")]
     assert order == [("user", 1), ("heard", 1), ("user", 2), ("heard", 2)]
+
+
+def test_the_engine_is_told_when_few_steps_are_left(source, monkeypatch):  # noqa: F811
+    """Stage 409: at its limit a run was over, with nobody having used the change and no report."""
+    monkeypatch.setenv(ae.STEPS_ENV, "10")
+    looks = [("search_repo", {"pattern": f"x{i}"}) for i in range(8 - len(WRITES))]
+    engine = an_engine(*WRITES, *looks, ("try_change", {"message": "double 1"}), "Done.")
+    job = a_run(engine)
+    assert job["state"] == "graded" and not engine.left, job["error"]
+    told = [json.loads(str(m.content)) for m in engine.sent[-1] if m.type == "tool"]
+    assert [i for i, result in enumerate(told, 1) if "steps_left" in result] == [5, 9], [list(t) for t in told]
+    few, last = (result["steps_left"] for result in told if "steps_left" in result)
+    assert few.startswith("5 of the 10 steps") and few.endswith("Nobody has used the change as it now stands.")
+    assert "last of this round" in last and "report" in last
+
+
+def test_the_steps_are_told_once_and_only_past_the_middle():
+    session = types.SimpleNamespace(steps=45, recoveries=0)
+    left = ae.StepsLeft(60, lambda: False)
+    left.session = session
+    assert left().startswith("15 of the 60") and left() == "", "a step can have several calls"
+    session.steps, session.recoveries = 58, 2              # two requests were sent again: those are no steps
+    said = left()
+    assert said.startswith("4 of the 60") and "used the change" not in said, "the fifth from the end was a repeated call"
+    session.steps = 62
+    assert left() == "", "nothing comes after the last step"
+    short = ae.StepsLeft(8, lambda: True)
+    short.session = types.SimpleNamespace(steps=3, recoveries=0)
+    assert short() == "", "5 of 8 left is no end in sight"
 
 
 def test_nothing_the_admin_said_is_left_unheard_at_the_end(source):  # noqa: F811

@@ -102,7 +102,7 @@ def test_a_page_before_that_does_not_build_is_left_out(page, browser, seen):  # 
     changed, repo = page
     root = repo.work
     (root / APP).write_text("this does not build\n")
-    git(root, "commit", "-aqm", "a page that is broken before the change")
+    git(root, "-c", "user.name=T", "-c", "user.email=t@example.org", "commit", "-aqm", "a page that is broken")
     repo.write_file(APP, "export const a = 2;\n")
     got = changed.open_page()
     assert got["ok"] and "before" not in got and got["picture"] == "1.png"
