@@ -89,10 +89,16 @@ def test_code_that_went_without_something_is_told_that_the_hub_has_it(monkeypatc
 def test_every_run_asks_and_shows_all_of_the_code():
     d = pj._before_tool({"name": hub_run.TOOL, "args": {"code": "import os\nprint(os.listdir('.'))"}}, None)
     assert d.verdict == "ask" and "print(os.listdir('.'))" in d.reason and "as you" in d.reason
-    assert d.kind == "", "only the user answers it: auto_approve allows by an ask's kind (stage 329)"
+    assert d.kind == "", "a run the agent proposes by itself is the user's alone to answer (stage 368)"
     # It showed the first twelve lines, so what the thirteenth does was approved unread (stage 363).
     long = "\n".join(f"x{i} = {i}" for i in range(400))
     assert f"```python\n{long}\n```" in pj._before_tool({"name": hub_run.TOOL, "args": {"code": long}}, None).reason
+    assert "````python" in hub_run.question({"name": hub_run.TOOL, "args": {"code": 's = """```"""\nprint(s)'}}), \
+        "backticks in the code do not close the card"
+    # Where the user has all of the conversation's code there, their bypass may answer (stage 332).
+    undo = hub_run.bind_request({"codeOnHub": True})
+    assert pj._before_tool({"name": hub_run.TOOL, "args": {"code": long}}, None).kind == pj.RUN_KIND
+    undo()
 
 
 class FakeHub:

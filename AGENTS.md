@@ -526,7 +526,9 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   the same kind answers it: `auto_approve`, a Market plugin the user installs and turns on per
   conversation, answers platform_jupyter's `hub_shell` ask for a command its rules read as only
   reading, or, at the bypass level the user confirms (stage 331), for any command
-  `classify.bypass_hold` does not hold. Give an ask a kind only where a user may choose to have it answered for them; a rule's
+  `classify.bypass_hold` does not hold, and for a `hub_run_code` run whose program
+  `code_check.hold` passes, in a conversation whose code the user has on the hub (stage 332; the reads
+  level never answers a run). Give an ask a kind only where a user may choose to have it answered for them; a rule's
   ask, a user's guard and a deny are never answered, and a plugin the user paused answers nothing.
 - **Every tool call is put to the guards, in a turn or outside one** (stage 369), and so is a function of
   the agent's that running code calls (stage 377). Whatever makes such a call in a new way asks
@@ -1233,7 +1235,7 @@ a restore point before each change, `hub_shell` runs a command over a kernel in 
 the user every time (no panel button runs one), and the hub kernel starts the kernel the notebook
 names (`hub_kernels`, the pane's dropdown). A user may choose, per conversation, that its code runs on their
 hub (stage 193.9, `hub_run.py`): the composer's toggle sends `codeOnHub`, `restrict` leaves
-`execute_code` out, and `hub_run_code` asks before every run and copies what it wrote back with file_ids. Without
+`execute_code` out, and `hub_run_code` asks before every run (unless bypass answers it, stage 332) and copies what it wrote back with file_ids. Without
 the toggle the agent may still propose one run there, for what the sandbox does not have (stage 368). That question
 has no `kind`, so no plugin can answer it for the user. **Someone the hub does not let in is someone without a hub**
 (`hub_auth.Refused`, stage 368), for ten minutes or until their next platform token. Ask `hub_kernel.allowed()`, which

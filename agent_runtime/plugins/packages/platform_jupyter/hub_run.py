@@ -14,9 +14,11 @@ run. A user who wants all of a conversation's code there turns on a toggle on th
   offered as downloads, so the map tools and the Downloads panel see it as they see a sandbox
   run's outputs.
 
-Every run asks the user first (the plugin's ``before_tool``), and nothing else may answer: the code was
-written by a model that may have read untrusted text, and on the hub it reaches the user's files and the
-network, which the sandbox does not.
+Every run asks the user first (the plugin's ``before_tool``): the code was written by a model that may
+have read untrusted text, and on the hub it reaches the user's files and the network, which the sandbox
+does not. The one exception is the user's own choice: in a conversation where they turned on both that
+toggle and auto approval's bypass level, a run that its code check passes goes without the card (stage
+332, ``auto_approve.code_check``). Nothing answers for them a run that the agent proposes by itself.
 """
 from __future__ import annotations
 
@@ -182,4 +184,5 @@ def tool(call_tool: Any) -> Any:
                      "files it writes come back into the working directory with a file_id and a "
                      "download, as execute_code's outputs do. Print what the user should see. "
                      f"`timeout_seconds` default {RUN_SECONDS}, at most {MAX_SECONDS}. The user approves "
-                     "each run."))
+                     "each run, unless they turned on both Code on hub and bypass in this "
+                     "conversation and the code passes its check."))

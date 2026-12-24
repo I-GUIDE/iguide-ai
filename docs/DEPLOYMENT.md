@@ -389,7 +389,8 @@ command, before each run (`hub_shell`, `hub_run_code`, and any file replaced or 
 - the switch "Code on JupyterHub", which moves a conversation's code there;
 - that the agent may propose a run there without the switch, for code that needs a network or a package the sandbox cannot have (stage 368);
 - `auto_approve`, a plugin that a user may install, which answers that question for commands it takes for harmless, or for almost all at
-  the level that the user confirms. It never answers for code (`hub_run_code`). `AGENT_PLUGINS_DISABLED=auto_approve` leaves it out.
+  the level that the user confirms. It answers for code (`hub_run_code`) only at that level, only after
+  a check of the program, and only in a conversation whose code the user has put on the hub. `AGENT_PLUGINS_DISABLED=auto_approve` leaves it out.
 
 ## 11. The release's rules
 

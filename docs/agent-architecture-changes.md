@@ -359,6 +359,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 329 | [Auto approval for hub commands, a Market plugin](#stage-329) | 2026-12-13 | The user asked for an "auto approval" mode that asks only for dangerous shell commands, as dsh and other agent frameworks do, built as an admin plugin. Every `hub_shell` command asked. `auto_approve` (offer="install", plus a per-conversation composer toggle) runs a command its rules read as only reading, and asks for the rest with the reason. One host change: an ask may name a `kind`, and another plugin's allow of that kind answers it; asks without a kind (rules, users' guards, every other platform_jupyter ask) stay the user's |
 | 330 | [Browser notifications when a turn ends out of sight](#stage-330) | 2026-12-13 | The user asked for browser notifications for an agent's message or an approval notice. A page plugin, `notify`, with a bell in the composer: off until pressed, and the press asks the browser for permission. It notifies only while the tab is hidden or another window has focus, for an answer, a question, an approval the agent waits on, or a failure, and counts them in the tab's title until the user looks again. No agent change: an approval already ends the turn as a question. A browser run caught the title never clearing and paths losing `~`. |
 | 331 | [Bypass, auto approval's second level](#stage-331) | 2026-12-13 | The user asked for a bypass mode that approves almost all commands. A second level of `auto_approve`, chosen in its banner after a confirmation: every `hub_shell` command runs without asking except those `classify.bypass_hold` names (a recursive delete of the home folder, the root, the parent or everything in a folder; sudo; keys or the environment; ssh, git push, uploads, publishing; a shell fed by a pipe or a download run as code; git reset --hard and clean -f; disks, power, every process, schedules; startup files). Only the shell ask is answered; running code, overwrites and deletes through the other hub tools still ask. Lexical, so it stops mistakes, not a model hiding what it runs, and the page says so. |
+| 332 | [Bypass runs the conversation's code, after a check of the program](#stage-332) | 2026-12-13 | The user asked why bypass still asked before every Python run, then chose to have it answered. With "Code on hub" on, the live crime-rate run asked five times in ten minutes and bypass answered none: `hub_run_code` carried no kind. It now carries `hub_run_code`, and bypass answers it when `code_check.hold` passes the program. The check parses it (`ast`) and holds what the shell floor holds, in Python's words: starting programs, running code it builds, sending data out (downloads run), keys and the whole environment, writes or deletes outside the conversation's folder, `shutil.rmtree` of an unnamed folder, startup files, `os.chdir`, killing or detaching, and anything it cannot read. The reads level never answers a run. The card shows the whole program (40,000 characters), not 12 lines. Lexical, as the shell check is. |
 | 333 | [The caller's remaining credit for today](#stage-333) | 2026-12-17 | The user asked for an endpoint that returns a user's remaining credit for the day, signed in with the user's token like the main agent entrance. `GET /agent/usage` runs the chat stream's own sign-in (`_require_user`, then the API-key gate) and returns the caller's `limit`, `spent` and `remaining` in credits, with `day` and `resetsAt`. It names no one and needs no admin role. `remaining` is null when no limit applies. |
 | 336 | [The single loop can load a dataset it found](#stage-336) | 2026-12-22 | The staging tools (`stage_element`, `stage_url`, `list_staged_inputs`) are the only way a platform dataset's file reaches the sandbox, and only the code peer bound them. The single loop resolves its tools as `analyze`, so the default loop could find a dataset and not open it. The Tools tab listed them as on, and the harness's check read only the code peer's lines, so it passed on nothing. `TurnContext.loops`: the single loop takes a plugin that either peer binds, for every hook. No manifest changed; the frozen peers bind what they did. 41 tools became 44, and the schemas 424 tokens longer (3%). |
 | 336.1 | [The plugin list describes only turns the default loop has](#stage-336-1) | 2026-12-22 | Stage 336 made the list's build log an error each time: it also resolved a code-peer turn marked as the single loop's, which no request makes, and there two plugins now bind `list_conversation_files`. With the single loop as the default, the list resolves that loop's turns only. No real turn was affected. |
@@ -30163,6 +30164,79 @@ it turned the banner and toggle amber; the turn sent `autoApprove: "bypass"`; a 
 the toggle off sent nothing. No page errors. No live hub command ran.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 6968 passed, 42 skipped, 0 failed;
 the tests that read AGENTS.md or this document passed again after both were edited.
+
+## Stage 332 — Bypass runs the conversation's code, after a check of the program {#stage-332}
+
+**Why.** The user asked why they still had to approve Python runs with bypass on, and chose to have
+bypass answer them. Stage 329 gave a kind only to the `hub_shell` ask, so stage 331's bypass could
+answer commands but never `hub_run_code`. With "Code on hub" on, the agent does nearly everything
+through code runs. In the live run of 2026-12-13 on the prototype ("Which neighborhoods have the
+lowest crime rate within 1km of subway stations in New York City in 2025", bypass on), five
+`hub_run_code` cards came in ten minutes. Each ended the turn and none was answered: the banner
+read "no auto-approved commands", because there were no `hub_shell` calls at all.
+
+**Why not simply give the run a kind.** The shell floor works because a command is one line it
+can read. A Python program can do everything the floor holds through `os.system`, `subprocess`,
+`open('~/.ssh/id_rsa')` or `requests.post`, and the shell rules never see it. Answering runs
+without a check would have opened that hole in bypass, which is why stage 329 left runs out.
+
+**What was built.**
+
+- `platform_jupyter` gives the run ask the kind `RUN_KIND = "hub_run_code"`. Conda envs,
+  notebook tests, overwrites, deletes and reverts still carry none.
+- `auto_approve._before_run` answers it only at the bypass level, and only when
+  `code_check.hold(code)` returns None. The reads level never answers a run: a program that only
+  reads is rare, and telling one apart is the work the card does. A run counts toward
+  `PER_TURN_BYPASS` with the commands, reaches the page as an `auto_approved` event with
+  `tool: "hub_run_code"`, and is listed in the banner as "Code run". When the check holds the
+  program, the card shows it whole, with "Bypass left this one to you:" and the reason.
+- `code_check.hold` parses the program with `ast`, follows imports and aliases
+  (`from os import system as s`), and follows a name back to what was assigned to it. It holds:
+  - starting programs: `subprocess`, `pty`, `os.system`/`popen`/`exec*`/`spawn*`,
+    `asyncio.create_subprocess_*`;
+  - running code it builds or loads: `exec`, `eval`, `compile`, `__import__`, `importlib`,
+    `runpy`, `builtins`, `ctypes`, `pickle.loads`, a `getattr` with an unwritten name, dunder
+    internals, `from os import *`;
+  - sending data out: `.post`/`.put`/`.patch`, a request body or a non-GET method through
+    `requests`/`httpx`/`aiohttp`/`urllib`, a raw socket, mail, FTP, SSH, cloud SDKs.
+    `requests.get`, `urlopen(url)` and `pd.read_csv(url)` run, as `curl -O` does;
+  - keys and the environment: a path that names where keys are kept (`classify._SECRET`),
+    `os.environ` copied, printed or walked, or a variable whose name looks secret;
+  - writes, moves and deletes outside the conversation's folder: an absolute path, `~`,
+    `Path.home()`, `expanduser` or `..`, written in the call or in the variable it is given.
+    Reads anywhere run, because `hub_read` already reads any hub file without asking;
+  - `shutil.rmtree` of a folder whose name is not written out, or of the folder itself;
+  - a startup file named anywhere (`classify._STARTUP`); `os.chdir`; `os.kill` and
+    `.terminate()`; `os.fork`/`setsid`;
+  - a syntax error, control characters, or more than 40,000 characters.
+- The card (`hub_run.question`) shows the whole program up to `CARD_CHARS` = 40,000 characters,
+  with its line count, inside a fence longer than any run of backticks in the code. It used to
+  show 12 lines and "… (N more lines)", which could not be opened, so the person approving could
+  not see where the code saved or what it sent. `code_check.MAX_CHARS` is no larger than
+  `CARD_CHARS` (a test holds this), so a program the card cuts is never approved by bypass.
+- *Changed when this was merged (stage 406):* the whole program is shown by stage 363's block, and the
+  check reads as much as a question shows (20,000 characters, `ask_user.SHOWN_CHARS`), so
+  `CARD_CHARS` is gone. The kind is on the ask only where the user has the conversation's code on the
+  hub: a run that the agent proposes by itself stays the user's to answer (stage 368).
+- The page's bypass confirmation and banner say that code runs without asking too and what still
+  asks. The prompt section tells the model which code still asks, and to write paths relative to
+  the conversation's folder.
+
+**What it is not.** Like the shell check it reads the words: it stops a slip, not a model set on
+hiding what it runs. A variable is followed through assignment, not through a function, a loop
+or a container, so `p = paths[0]; os.remove(p)` with an absolute path in the list passes. The
+confirmation the user accepts says it is not a sandbox. Data downloads run, which is the point,
+and so does a GET whose URL carries data in its query.
+
+**Verified.** `test_code_check.py` (87): 18 analysis shapes that run, among them the crime run's
+download, listing and geopandas steps, and 59 programs that still ask, each with its reason. It
+also covers the card/check length coupling, the guard (bypass answers, holds with the whole
+program, the reads level never answers, the shared limit, the event, the prompt) and the real
+registry with platform_jupyter. `test_hub_run.py`: the whole program on the card, the cut past
+40,000 characters, backticks in the code. The stage-329 test that pinned the run ask to no kind
+was changed on purpose: the run now carries its kind, and the delete and overwrite still carry
+none. Plugin suites (auto_approve, platform_jupyter, notebook): 403 passed, with the one test
+that needs a real Jupyter server deselected. Full suites, `rag_pipeline/tests` and `tests/` run together: 7062 passed, 28 skipped, 13 failed, the same 13 that fail on the base without this change (`test_terrain_projected_rasters` ×10, `test_raster_routing`, the networkx pin in `test_deployment_contract`, the order-dependent `test_capabilities` one). Frontend: `check:autoapprove` (23, 4 new), `tsc`, every `check:*` script and `vite build`. Not run here: a live code run on a hub. That needs a deploy.
 
 ## Stage 333 — The caller's remaining credit for today {#stage-333}
 

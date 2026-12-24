@@ -274,6 +274,8 @@ def test_not_installed_every_command_asks_as_before(mode_on, monkeypatch):
 
 
 def test_platform_jupyters_other_asks_carry_no_kind():
+    """A run of code carries one only where the user has the conversation's code on the hub (stages 332
+    and 368, test_code_check.py)."""
     for call in ({"name": "hub_run_code", "args": {"code": "print(1)"}},
                  {"name": "hub_manage", "args": {"action": "delete", "path": "x"}},
                  {"name": "hub_save", "args": {"source": "a", "to": "b", "replace": True}}):

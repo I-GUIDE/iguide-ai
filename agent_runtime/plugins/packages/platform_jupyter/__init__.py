@@ -507,10 +507,12 @@ def hub_write_question(call: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-#: The kind of this plugin's ask for a hub command (stage 329). Only this ask carries one: a run
-#: of the conversation's code, a conda env, a notebook test, an overwrite, a delete and a revert
-#: are asked of the user every time, whatever plugins are installed.
+#: The kind of this plugin's ask for a hub command (stage 329), and for a run of the
+#: conversation's code while the user has all of it on the hub (stage 332). Only these two asks carry
+#: one, so the user's auto approval may answer them: a run the agent proposes by itself, a conda env, a notebook test, an overwrite, a delete and a revert are asked of the
+#: user every time, whatever plugins are installed.
 SHELL_KIND = "hub_shell"
+RUN_KIND = "hub_run_code"
 
 
 def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
@@ -518,6 +520,7 @@ def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
 
     from .hub_project import shell_question
     from .hub_conda import question as conda_question
+    from . import hub_run
     from .hub_run import question as run_question
 
     shell = shell_question(call)
@@ -530,8 +533,11 @@ def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
     except HubError as exc:
         # Nobody is asked to approve what cannot happen: the hub does not let them in, or does not answer.
         return Decision("deny", str(exc))
-    # The kind lets another plugin's allow answer a command: the user's auto approval (stage 329).
-    return Decision("ask", question, kind=SHELL_KIND if shell else "")
+    # The kind lets another plugin's allow answer: the user's auto approval of a command (stage 329) and,
+    # where they chose the hub for this conversation's code, of a run (stage 332). A run that the agent
+    # proposes by itself is the user's alone to answer (stage 368).
+    kind = SHELL_KIND if shell else RUN_KIND if call.get("name") == RUN_KIND and hub_run.on() else ""
+    return Decision("ask", question, kind=kind)
 
 
 def restrict(ctx: Any, names: Any) -> Optional[List[str]]:
