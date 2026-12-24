@@ -26,6 +26,7 @@
     "check:turnstream": "esbuild src/turnStream.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/turnstreamcheck.mjs && node node_modules/.cache/turnstreamcheck.mjs",
     "check:replay": "esbuild src/replay.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/replaycheck.mjs && node node_modules/.cache/replaycheck.mjs",
     "replay:shots": "esbuild scripts/replay-shots.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/replayshots.mjs --log-level=warning && node node_modules/.cache/replayshots.mjs",
+    "browser:admin": "esbuild scripts/admin-browser.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/adminbrowser.mjs --log-level=warning && node node_modules/.cache/adminbrowser.mjs",
     "browser:layerrules": "esbuild scripts/layer-rules-reload.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/layerrulesreload.mjs --log-level=warning && node node_modules/.cache/layerrulesreload.mjs",
     "browser:map": "esbuild scripts/map-browser.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/mapbrowser.mjs --log-level=warning && node node_modules/.cache/mapbrowser.mjs",
     "browser:panels": "esbuild scripts/panels-browser.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/panelsbrowser.mjs --log-level=warning && node node_modules/.cache/panelsbrowser.mjs",

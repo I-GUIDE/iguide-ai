@@ -20,7 +20,7 @@ function Work({ block, live }: { block: Extract<Block, { type: 'work' }>; live: 
   const picture = lastPicture(block.steps);
   return (
     <div className="adm-work">
-      <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>{live ? 'Working' : `Worked for ${duration(block.until - block.from)}`}{did && `: ${did}`}</summary>
         {open && <div className="adm-steps">{block.steps.map((s) => <Step key={s.key} row={s} />)}</div>}
       </details>

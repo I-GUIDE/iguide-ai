@@ -260,7 +260,7 @@ Paths are in `map-ui-prototype/`.
 - The page on a phone (364).
 
 **Held by** `npm run check:shell`, `check:hooks`, `check:turnstream` and the others; `browser:turns`,
-`browser:panels`, `browser:layerrules` in a real browser
+`browser:panels`, `browser:layerrules`, `browser:admin` in a real browser
 
 ### 1.4 Search, extraction, embeddings, the MCP server
 

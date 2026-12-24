@@ -437,6 +437,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 404 | [What a user's guard costs, and nothing of it is stored](#stage-404) | 2026-12-23 | Each guarded call left the guard's program as a file among the user's own, which counts towards their room; the added time had never been measured |
 | 405 | [One command tries every tool on a server](#stage-405) | 2026-12-23 | The plan wants every analysis tool to have passed one live call on staging, and nothing made those calls; trying them here showed three tools that failed without a word the model can use |
 | 406 | [Seven pull requests of the prototype come together with dsh](#stage-406) | 2026-12-24 | The prototype server ran work (stages 325 to 328, 332, 334, 335) that dsh did not have, so moving the server to dsh would have taken features away |
+| 407 | [In a change's history, a file folds by itself](#stage-407) | 2026-12-24 | Folding a file that was opened in an admin run's history folded the whole history |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -33625,3 +33626,17 @@ runs, and the right-click menu moves a cell. The four `browser:*` checks pass.
 **Tests.** `test_real_jupyter_server.py` (9, one of them new) was run by hand with `jupyter_server` installed, because the image does not have it. New beside those of the pull
 requests: `test_kernel_chip.py`, `test_live_run.py`, `test_panel_run.py`, `test_code_check.py` and `test_hub_transfers.py` each hold one of the points above. All 13 deliberate
 mistakes are noticed. Full suite: 8,702 passed, 0 failed.
+
+## Stage 407 — In a change's history, a file folds by itself {#stage-407}
+
+**Why.** The maintainer opened a file in the history of an admin run and pressed it again. The whole history folded, and the file with it. React hands a `toggle` event on to the
+elements around it, which the browser itself does not. The history's handler read `e.target.open`, and that was the file's state. So the first file that anybody folded closed
+everything.
+
+**Change.** The handler reads its own element (`e.currentTarget`), in `Conversation.tsx` and at the same place in the request's form (`Section.tsx`). `ItemDetail.tsx` had it
+right.
+
+**The check.** `npm run browser:admin` opens a change in the real page, unfolds two files and folds one of them: the other stays open, and so does the history. It fails on the
+page as it was. `check:admin` could not have seen this, because it holds what the page makes of a change's record and presses nothing.
+
+**Tests.** `browser:admin` (3). Full suite: 8,702 passed, 0 failed.

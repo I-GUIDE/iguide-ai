@@ -21,8 +21,8 @@ npm run dev        # http://localhost:5173, for this machine only; -- --host ope
 ```
 
 The lock is what the page was tested with, so build a page to serve with `npm ci && npm run build` too. To take newer packages,
-run `npm update`, then every check below and the four in a browser (`npm run browser:turns`, `browser:map`,
-`browser:panels`, `browser:layerrules`), and commit the new lock. The image that checks admins' changes to the page is built again then
+run `npm update`, then every check below and the five in a browser (`npm run browser:turns`, `browser:map`,
+`browser:panels`, `browser:layerrules`, `browser:admin`), and commit the new lock. The image that checks admins' changes to the page is built again then
 (`deploy/admin-frontend.Dockerfile`).
 
 Claude Code sessions can start this dev server directly via the Browser preview

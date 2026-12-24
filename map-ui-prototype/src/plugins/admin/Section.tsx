@@ -130,7 +130,7 @@ function Changes() {
                     onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void start(); } }} />
           {attached.list}
           {limit && <p>{limit}</p>}
-          <details open={options} onToggle={(e) => setOptions((e.target as HTMLDetailsElement).open)}>
+          <details open={options} onToggle={(e) => setOptions(e.currentTarget.open)}>
             <summary>Starts from {base.trim() || about?.base || 'the main branch'}</summary>
             <label>Branch or commit <input value={base} placeholder={about?.base} onChange={(e) => setBase(e.target.value)} /></label>
           </details>
