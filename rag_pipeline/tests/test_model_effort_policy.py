@@ -33,7 +33,7 @@ def test_gpt4o_never_receives_the_argument():
 def test_gpt56_requires_none_even_when_nothing_was_asked_for():
     """The observed failure: with tools and no effort, gpt-5.6-* refuses outright —
     'Function tools with reasoning_effort are not supported ... or set it to none'."""
-    for m in ("gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra"):
+    for m in ("gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-luna"):
         assert required_effort(m) == "none"
         assert resolve_effort(m, None) == "none", "must be supplied unasked"
         assert resolve_effort(m, "high") == "none", "a real level is refused; coerce, not 400"
@@ -130,6 +130,9 @@ def test_the_default_builder_applies_the_same_two_guards(monkeypatch):
     monkeypatch.setenv("OPENAI_CHAT_MODEL", "gpt-5.6-luna")
     luna = ef.build_default_llm()
     assert luna.reasoning_effort == "none", "luna needs the forced effort here too"
+
+    monkeypatch.setenv("OPENAI_CHAT_MODEL", "gpt-6-luna")
+    assert ef.build_default_llm().reasoning_effort == "none", "so does gpt-6-luna (400 without)"
 
     monkeypatch.setenv("OPENAI_CHAT_MODEL", "gpt-5.5")
     assert ef.build_default_llm().temperature is None

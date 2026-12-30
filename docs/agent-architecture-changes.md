@@ -33720,3 +33720,30 @@ draw both, or say what is there. Nothing checks an answer for which layers it na
 **What it leaves.** Not run with the real model yet.
 
 **Tests.** `test_admin_boundary.py`, in the test of the tracts. Full suite: 8,722 passed, 0 failed.
+
+## Stage 411 — gpt-6-luna can be the agent's model {#stage-411}
+
+**Why.** The user asked (2026-12-29) to switch the prototype's default model to gpt-6-luna. The
+code knew nothing of it, and setting `OPENAI_MODEL=gpt-6-luna` alone would have broken every turn:
+an unlisted id gets no `reasoning_effort`, and gpt-6-luna refuses tools without one.
+
+**Measured against api.openai.com, 2026-12-29, one tool bound:**
+- `reasoning_effort` omitted: HTTP 400, "function tools conflict with the default
+  'reasoning_effort' in Chat Completions … set 'reasoning_effort' to 'none'".
+- `low`, `medium`: the same 400. `none`: a correct tool call in 0.9 s, `reasoning_tokens` 0.
+  `temperature=0.0` is accepted. So, like gpt-5.6-luna, it is a non-reasoning tool-caller as
+  this agent calls it.
+- An oversize request: "configured limit of 922000 tokens". Third-party listings say 1.05M; the
+  API's own figure is used.
+- Price, OpenAI's pricing page, Standard tier, short context: $0.10 input, $0.01 cached input,
+  $0.50 output per million. Half of gpt-5.6-luna's.
+
+**Change.** `_TOOL_EFFORT` requires `none` for it, `_MODEL_WINDOWS` gives it 922,000 instead of the
+65,536 floor, and `PRICES` carries its rate, so a turn's cost and the daily credit budget count
+it. The picker lists it because `_OPENAI_MODELS` is the effort table's keys.
+
+**Not modelled.** The page's long-context rates (0.20 / 0.02 / 0.75) and cache-write rates.
+
+**Tests.** `test_gpt6_luna.py` (5), plus gpt-6-luna in `test_model_effort_policy.py`'s required-none
+and default-builder cases.
+
