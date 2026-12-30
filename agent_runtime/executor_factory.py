@@ -484,6 +484,10 @@ _TOOL_EFFORT: Dict[str, Dict[str, Any]] = {
     "gpt-4o-2024-11-20": {"options": _EFFORT_NONE, "required": None},
     "gpt-4o-mini": {"options": _EFFORT_NONE, "required": None},
     "gpt-4.1-2025-04-14": {"options": _EFFORT_NONE, "required": None},
+    # gpt-6-luna, probed 2026-12-29 with tools bound: omitted -> 400 "function tools conflict
+    # with the default 'reasoning_effort'"; 'low'/'medium' -> the same 400; 'none' -> a correct
+    # tool call with reasoning_tokens 0. Same shape as gpt-5.6-*. Temperature 0.0 is accepted.
+    "gpt-6-luna": {"options": _EFFORT_ONLY_NONE, "required": "none"},
     "gpt-5.6-luna": {"options": _EFFORT_ONLY_NONE, "required": "none"},
     "gpt-5.6-sol": {"options": _EFFORT_ONLY_NONE, "required": "none"},
     "gpt-5.6-terra": {"options": _EFFORT_ONLY_NONE, "required": "none"},
@@ -1309,6 +1313,7 @@ DEFAULT_CONTEXT_BUDGET = 48_000
 # gpt-5.4 is 922,000 while gpt-5.2 and gpt-5.4-mini are 272,000.
 _MODEL_WINDOWS = (
     # --- measured: the 922,000 tier (includes the deployed default, gpt-5.6-luna) ---
+    ("gpt-6-luna", 922_000),      # measured 2026-12-29: "configured limit of 922000 tokens"
     ("gpt-5.6-", 922_000),        # luna, sol, terra all measured at 922,000
     ("gpt-5.5", 922_000),
     # --- measured: the 272,000 tier. gpt-5.4-mini MUST stay ahead of gpt-5.4 ---

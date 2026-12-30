@@ -6029,3 +6029,9 @@ rather than from the previous one.
   - No `max_tokens`.
 - **Why 240:** the longest gap between Lumen completions inside a prod turn on 2026-10-19 was 44 s (295 calls, p99 33 s).
 - **Tests:** `test_llm_request_timeout.py` (36): a construction-site scan, the limits on every built client, and a local stalled server (plain, stream, async, bound tools) that ends at the timeout with the expected request count. The supervisor stops after one timeout. Also green on the deployed pins (openai 3.14.1).
+
+## 2026-12-29 · gpt-6-luna can be the agent's model (architecture stage 411)
+
+- **Fault:** an unlisted OpenAI id gets no `reasoning_effort`, and gpt-6-luna answers HTTP 400 to every tool call without `none`. It would also have been trimmed to the 65,536 floor and priced at nothing.
+- **Change:** effort table (required `none`), window 922,000 (the API's own limit), price 0.10 / 0.01 / 0.50 USD per million.
+- **Tests:** `test_gpt6_luna.py` (5); `test_model_effort_policy.py` extended.
