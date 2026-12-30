@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 # long-standing rate. Moved here from gis_harness/pricing.json on 2026-10-14.
 PRICES: Dict[str, Dict[str, Optional[float]]] = {
     "gpt-5.6-luna": {"input": 0.20, "cached_input": 0.02, "output": 1.20},
+    # Standard, short context, from developers.openai.com/api/docs/pricing on 2026-12-29. The
+    # page's long-context rates (0.20 / 0.02 / 0.75) and cache-write rates are not modelled.
+    "gpt-6-luna": {"input": 0.10, "cached_input": 0.01, "output": 0.50},
     "gpt-4o-2024-11-20": {"input": 2.50, "cached_input": 1.25, "output": 10.00},
     "gpt-4o": {"input": 2.50, "cached_input": 1.25, "output": 10.00},
     "deepseek-v4-flash": {"input": None, "cached_input": None, "output": None},

@@ -6062,3 +6062,10 @@ rather than from the previous one.
 - **Change:** `OwnPeerSession._final_check` (`code_loop.py`) applies `supervisor.graph`'s own predicates and observations (imported) when a reply has no tool call and a step is left: code not run, dead end, map claimed and not delivered (claim only; not for chat-only, with no delivery tool, or with an earlier turn's layer on the map), named model not run (read from the task, not the evidence). The failure is appended and the run continues, once per check per run, with the outside check's trace event plus `in_loop: true`. `checks_handled` makes `_apply_execution_honesty` and the code peer's dead-end rule stand down for what the loop handled. `AGENT_CODE_LOOP_CHECKS=0` turns it off. Grounding audit stays outside. Graph nodes, edges, checkpointer and the `langchain` default unchanged.
 - **Verified:** 11 new tests in `test_code_loop.py` (30); suite 4736 passed, 20 skipped, networkx pin failure only (Mac). Harness T04 + T09 × 2, lumen deepseek, own client + own loop, checks off vs on: outside re-runs 0 / 0, in-loop 0, correct 4/4 both, strict 0/4 vs 2/4, calls 54 vs 57, coins 0.185 vs 0.196. Nothing fired, so the differences are model variance; ~0.38 coins.
 - **Not deployed.** Stacked on #188.
+
+## 2026-12-29 · gpt-6-luna can be the agent's model (architecture stage 411)
+
+- **Fault:** an unlisted OpenAI id gets no `reasoning_effort`, and gpt-6-luna answers HTTP 400 to every tool call without `none`. It would also have been trimmed to the 65,536 floor and priced at nothing.
+- **Change:** effort table (required `none`), window 922,000 (the API's own limit), price 0.10 / 0.01 / 0.50 USD per million.
+- **Tests:** `test_gpt6_luna.py` (5); `test_model_effort_policy.py` extended.
+
