@@ -6035,3 +6035,11 @@ rather than from the previous one.
 - **Fault:** an unlisted OpenAI id gets no `reasoning_effort`, and gpt-6-luna answers HTTP 400 to every tool call without `none`. It would also have been trimmed to the 65,536 floor and priced at nothing.
 - **Change:** effort table (required `none`), window 922,000 (the API's own limit), price 0.10 / 0.01 / 0.50 USD per million.
 - **Tests:** `test_gpt6_luna.py` (5); `test_model_effort_policy.py` extended.
+
+## 2026-12-31 · Lumen's deepseek is deepseek-v4.1-flash (architecture stage 412)
+
+- **Fault:** Lumen no longer serves deepseek-v4-flash (404), the code's built-in Lumen default.
+- **Change:** default and offline picker list → deepseek-v4.1-flash; window 1,048,570 (Lumen's `max_model_len`).
+- **Note:** the model needs a project owner's acknowledgment on Lumen (`needs_ack`); done 2026-12-31.
+- **Tests:** `test_deepseek_v41_flash.py` (2).
+
