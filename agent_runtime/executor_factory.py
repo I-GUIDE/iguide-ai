@@ -449,8 +449,10 @@ _ANVIL_FALLBACK_MODELS = ("qwen3.8:27b", "qwen3-coder:30b")
 # right, at 20-34 s a turn. Their reasoning arrives as `reasoning_content`, or as `reasoning` on
 # nemotron, and _REASONING_KEYS keeps both.
 LUMEN_DEFAULT_URL = "https://lumen.ncsa.illinois.edu/v1"
-_LUMEN_DEFAULT_MODEL = "deepseek-v4-flash"
-_LUMEN_FALLBACK_MODELS = ("deepseek-v4-flash", "gemma-4-31b-it", "nemotron-3-super-120b-a12b",
+# deepseek-v4-flash left Lumen's catalogue by 2026-12-31 (GET /v1/models/deepseek-v4-flash -> 404);
+# its successor deepseek-v4.1-flash answered a tool call in 0.6 s the same day (Stage 412).
+_LUMEN_DEFAULT_MODEL = "deepseek-v4.1-flash"
+_LUMEN_FALLBACK_MODELS = ("deepseek-v4.1-flash", "gemma-4-31b-it", "nemotron-3-super-120b-a12b",
                           "ornith-1.0-35b")
 
 
@@ -1391,6 +1393,7 @@ _MODEL_WINDOWS = (
     # --- reported by NCSA Lumen's /v1/models (max_model_len), 2026-10-06. Lumen is the one
     # provider here that publishes its windows. gemma's is BELOW the 65,536 floor, so without
     # its row every long turn on it would 400 ---
+    ("deepseek-v4.1-flash", 1_048_570),   # Lumen max_model_len, 2026-12-31
     ("deepseek-v4-flash", 511_994),
     ("gemma-4-31b-it", 46_790),
     ("nemotron-3-super-120b-a12b", 262_144),

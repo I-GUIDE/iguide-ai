@@ -33,6 +33,7 @@ PRICES: Dict[str, Dict[str, Optional[float]]] = {
     "gpt-4o-2024-11-20": {"input": 2.50, "cached_input": 1.25, "output": 10.00},
     "gpt-4o": {"input": 2.50, "cached_input": 1.25, "output": 10.00},
     "deepseek-v4-flash": {"input": None, "cached_input": None, "output": None},
+    "deepseek-v4.1-flash": {"input": None, "cached_input": None, "output": None},
 }
 
 # How many calls one turn's summary lists individually. The totals always cover every call; a

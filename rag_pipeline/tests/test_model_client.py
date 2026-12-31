@@ -535,7 +535,7 @@ def test_the_flag_picks_the_client_and_defaults_to_langchain(monkeypatch):
     monkeypatch.setenv(model_client.CLIENT_ENV, "own")
     llm = ef.build_default_llm()
     assert type(llm).__name__ == "OwnChatModel"
-    assert llm.model_name == "deepseek-v4-flash" and llm.temperature == 0.0
+    assert llm.model_name == "deepseek-v4.1-flash" and llm.temperature == 0.0
     monkeypatch.setenv("AGENT_MODE", "local")
     picked = ef.build_llm(provider="lumen", model="gemma-4-31b-it")
     assert type(picked).__name__ == "OwnChatModel" and picked.model_name == "gemma-4-31b-it"

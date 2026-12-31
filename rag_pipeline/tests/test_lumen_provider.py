@@ -99,7 +99,7 @@ def test_build_llm_points_at_lumen_in_dev_and_local(monkeypatch, mode):
     assert llm.temperature == 0.0
     assert type(llm).__name__ == "ReasoningPreservingChatOpenAI", \
         "these are reasoning models; their thinking must survive a tool-calling step"
-    assert ef.build_llm(provider="lumen").model_name == "deepseek-v4-flash"
+    assert ef.build_llm(provider="lumen").model_name == "deepseek-v4.1-flash"
 
 
 @pytest.mark.parametrize("mode", ["token", "demo"])
