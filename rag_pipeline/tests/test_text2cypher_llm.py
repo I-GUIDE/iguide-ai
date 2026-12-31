@@ -80,7 +80,7 @@ def test_text2cypher_follows_the_deployment_provider(sent, monkeypatch):
     assert "MATCH (r)" in cypher and params == {"q": "flood", "limit": 5}
     (call,) = sent
     assert call["base_url"].startswith("https://lumen.ncsa.illinois.edu/v1")
-    assert call["model"] == "deepseek-v4-flash"
+    assert call["model"] == "deepseek-v4.1-flash"
     # A ceiling cuts a reasoning model's thinking into an empty answer.
     assert "max_tokens" not in call and "max_completion_tokens" not in call
     assert call["timeout"] == agents._LLM_TIMEOUT_SEC

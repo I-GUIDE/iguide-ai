@@ -33720,3 +33720,31 @@ draw both, or say what is there. Nothing checks an answer for which layers it na
 **What it leaves.** Not run with the real model yet.
 
 **Tests.** `test_admin_boundary.py`, in the test of the tracts. Full suite: 8,722 passed, 0 failed.
+
+## Stage 412 — Lumen's deepseek is deepseek-v4.1-flash {#stage-412}
+
+**Why.** The user asked (2026-12-31) to switch the prototype and production to Lumen
+deepseek-v4.1-flash. By then Lumen no longer served deepseek-v4-flash: `GET
+/v1/models/deepseek-v4-flash` and a chat request both answered 404, so the built-in Lumen default
+and the picker's offline list named a dead model.
+
+**Measured on Lumen, 2026-12-31.**
+- `max_model_len` 1,048,570, twice deepseek-v4-flash's 511,994. Without a row it would get the
+  65,536 floor and every long turn would be trimmed.
+- Rates in coins per million: input 0.205284, cached input 0.012156, output 0.811594 (v4-flash was
+  0.161857 / 0.37146). Coin cost is still read live by `lumen_coins`, so nothing is copied here.
+- One tool call: `finish_reason: tool_calls`, correct arguments, 0.6 s; the tool-result round trip
+  answered in 0.3 s. No `reasoning_content` came back with tools bound.
+- The model is tagged `needs_ack`: Lumen refuses it (403 `consent_required`) until a project owner
+  or manager acknowledges a notice. The notice says it was trained in a US-designated Country of
+  Concern, cites a 2026-10-19 Homeland Security directive to federal civilian agencies to remove
+  DeepSeek, and says NCSA may withdraw it with little notice. The deployment's key cannot
+  acknowledge it itself (403 "acknowledged by a project owner or manager"); it was acknowledged on
+  the project by 2026-12-31 23:42Z.
+
+**Change.** `_LUMEN_DEFAULT_MODEL` and the head of `_LUMEN_FALLBACK_MODELS` become
+deepseek-v4.1-flash; `_MODEL_WINDOWS` gets its 1,048,570; `PRICES` lists it with no dollar rate,
+like its predecessor. The predecessor's window row stays for old traces and replays.
+
+**Tests.** `test_deepseek_v41_flash.py` (2).
+
