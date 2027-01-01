@@ -1,17 +1,17 @@
 name: publish-images
 
-# Builds the docker-compose service images and pushes them to GHCR on every push to snapshot,
+# Builds the docker-compose service images and pushes them to GHCR on every push to app-snapshot,
 # the branch the deployment runs. A deployment then pulls instead of building, and never needs
 # the source or a token:
 #
-#   snapshot -> ghcr.io/<owner>/iguide-ai-<image>:staging   (+ :staging-<sha>)
+#   app-snapshot -> ghcr.io/<owner>/iguide-ai-<image>:staging   (+ :staging-<sha>)
 #
 # The moving tag (staging) is what a deployment follows. The -<sha> tag pins the exact commit,
 # so a rollback is a tag change, not a rebuild.
 
 on:
   push:
-    branches: [snapshot]
+    branches: [app-snapshot]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   publish:
     # A manual run from another branch would otherwise publish that branch as staging.
-    if: github.ref_name == 'snapshot'
+    if: github.ref_name == 'app-snapshot'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
